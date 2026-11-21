@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
-import { getAllowedSupplierIds, getSessionManager } from "@/lib/auth";
+import { getSessionManager } from "@/lib/auth";
 import { buildInvoiceWhere } from "@/lib/invoice-query";
 import { getPaginationMetadata, getPaginationParams } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
@@ -26,34 +26,9 @@ export async function GET(request: NextRequest) {
   allNotesParams.delete("myApprovals");
   const allNotesWhere = buildInvoiceWhere(manager, allNotesParams, globalAccess);
   const myApprovalsWhere: Prisma.InvoiceWhereInput = { workflowExecution: { is: { status: "ACTIVE", tasks: { some: { managerId: manager.id, completedAt: null } } } } };
-  const supplierWhere: Prisma.SupplierWhereInput =
-    manager.role === "ADMIN"
-      ? {}
-      : manager.role === "FORNECEDOR"
-        ? { invoices: { some: { criadoPorId: manager.id } } }
-        : { id: { in: getAllowedSupplierIds(manager) } };
-
-  const managerWhere: Prisma.ManagerWhereInput =
-    manager.role === "ADMIN"
-      ? { ativo: true }
-      : manager.role === "FORNECEDOR"
-        ? { managerSuppliers: { some: { supplier: { invoices: { some: { criadoPorId: manager.id } } } } }, ativo: true }
-        : { managerSuppliers: { some: { supplierId: { in: getAllowedSupplierIds(manager) } } }, ativo: true };
-
-  const [allNotesTotal, myApprovalsTotal, supplierOptions, managerOptions] = await Promise.all([
+  const [allNotesTotal, myApprovalsTotal] = await Promise.all([
     prisma.invoice.count({ where: allNotesWhere }),
-    prisma.invoice.count({ where: { AND: [allNotesWhere, myApprovalsWhere] } }),
-    prisma.supplier.findMany({
-      where: supplierWhere,
-      select: { id: true, nome: true },
-      orderBy: { nome: "asc" }
-    }),
-    prisma.manager.findMany({
-      where: managerWhere,
-      select: { id: true, nome: true },
-      orderBy: { nome: "asc" },
-      distinct: ["nome"]
-    })
+    prisma.invoice.count({ where: { AND: [allNotesWhere, myApprovalsWhere] } })
   ]);
 
   const total = showMyApprovals ? myApprovalsTotal : allNotesTotal;
@@ -183,9 +158,7 @@ export async function GET(request: NextRequest) {
       }),
       pagination,
       allNotesTotal,
-      myApprovalsTotal,
-      supplierOptions,
-      managerOptions
+      myApprovalsTotal
     }
   );
 }

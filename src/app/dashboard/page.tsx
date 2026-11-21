@@ -60,15 +60,12 @@ function workflowFieldVisible(invoice: Invoice, key: string) {
   return invoice.workflowExecution.tasks[0]?.step.fields.some((field) => field.fieldKey === key && field.mode !== "HIDDEN") ?? false;
 }
 
-type SupplierOption = { id: string; nome: string };
-type ManagerOption = { id: string; nome: string };
+type SupplierOption = { id: string; nome: string; cnpj?: string | null; codigoExterno?: string | null };
 type NotesResponse = {
   items: Invoice[];
   pagination: PaginationMetadata;
   allNotesTotal: number;
   myApprovalsTotal: number;
-  supplierOptions: SupplierOption[];
-  managerOptions: ManagerOption[];
 };
 
 const STATUS_COLORS: Record<string, string> = {
@@ -215,8 +212,6 @@ function DateRangeFilter({ legend, from, to, onFromChange, onToChange }: DateRan
 export default function DashboardPage() {
   const [me, setMe] = useState<Me | null>(null);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
-  const [supplierOptions, setSupplierOptions] = useState<SupplierOption[]>([]);
-  const [managerOptions, setManagerOptions] = useState<ManagerOption[]>([]);
   const [pagination, setPagination] = useState<PaginationMetadata>({
     page: 1,
     pageSize: 10,
@@ -240,8 +235,17 @@ export default function DashboardPage() {
   const [allNotesTotal, setAllNotesTotal] = useState(0);
   const [myApprovalsTotal, setMyApprovalsTotal] = useState(0);
   const [supplierFilter, setSupplierFilter] = useState("TODOS");
+  const [supplierSearch, setSupplierSearch] = useState("");
+  const [supplierSearchResults, setSupplierSearchResults] = useState<SupplierOption[]>([]);
+  const [supplierSearchActiveIndex, setSupplierSearchActiveIndex] = useState(-1);
+  const [supplierPage, setSupplierPage] = useState(1);
+  const [supplierHasMore, setSupplierHasMore] = useState(false);
+  const [supplierSearchLoading, setSupplierSearchLoading] = useState(false);
+  const [selectedSupplier, setSelectedSupplier] = useState<SupplierOption | null>(null);
+  const [supplierListError, setSupplierListError] = useState(false);
   const [takerFilter, setTakerFilter] = useState("");
-  const [responsibleFilter, setResponsibleFilter] = useState("TODOS");
+  const [responsibleFilter, setResponsibleFilter] = useState("");
+  const [debouncedResponsibleFilter, setDebouncedResponsibleFilter] = useState("");
   const [debouncedTakerFilter, setDebouncedTakerFilter] = useState("");
   const [updatedFrom, setUpdatedFrom] = useState("");
   const [updatedTo, setUpdatedTo] = useState("");
@@ -257,6 +261,7 @@ export default function DashboardPage() {
   const [historyModal, setHistoryModal] = useState<{ invoice: Invoice; events: AuditEvent[] } | null>(null);
   const [approveModal, setApproveModal] = useState<Invoice | null>(null);
   const [approveModalError, setApproveModalError] = useState("");
+  const approveModalErrorRef = useRef<HTMLDivElement>(null);
   const [stepApproval, setStepApproval] = useState<StepApprovalContext | null>(null);
   const [stepApprovalLoading, setStepApprovalLoading] = useState(false);
   const [stepApprovalValues, setStepApprovalValues] = useState<Record<string, string>>({});
@@ -294,7 +299,7 @@ export default function DashboardPage() {
     if (myApprovalsOnly) params.set("myApprovals", "true");
     if (supplierFilter !== "TODOS") params.set("supplierId", supplierFilter);
     if (debouncedTakerFilter) params.set("taker", debouncedTakerFilter);
-    if (responsibleFilter !== "TODOS") params.set("responsible", responsibleFilter);
+    if (debouncedResponsibleFilter) params.set("responsible", debouncedResponsibleFilter);
     if (updatedFrom) params.set("updatedFrom", updatedFrom);
     if (updatedTo) params.set("updatedTo", updatedTo);
     if (issueFrom) params.set("issueFrom", issueFrom);
@@ -323,8 +328,6 @@ export default function DashboardPage() {
       setPagination(data.pagination);
       setAllNotesTotal(data.allNotesTotal ?? data.pagination.total);
       setMyApprovalsTotal(data.myApprovalsTotal ?? 0);
-      setSupplierOptions(data.supplierOptions);
-      setManagerOptions(data.managerOptions);
     } catch {
       if (requestId !== notesRequestId.current) return;
       setNotesLoadError(true);
@@ -333,10 +336,73 @@ export default function DashboardPage() {
     } finally {
       if (requestId === notesRequestId.current) setIsLoadingNotes(false);
     }
-  }, [competenceFrom, competenceTo, debouncedTakerFilter, documentType, fiscalStatus, issueFrom, issueTo, myApprovalsOnly, page, pageSize, responsibleFilter, reviewStatus, router, statusFilter, supplierFilter, updatedFrom, updatedTo, workflowStatus]);
+  }, [competenceFrom, competenceTo, debouncedTakerFilter, documentType, fiscalStatus, issueFrom, issueTo, myApprovalsOnly, page, pageSize, debouncedResponsibleFilter, reviewStatus, router, statusFilter, supplierFilter, updatedFrom, updatedTo, workflowStatus]);
+
+  useEffect(() => {
+    const supplier = supplierSearchResults[supplierSearchActiveIndex];
+    if (supplier && !supplierSearchLoading) document.getElementById(`supplier-option-${supplier.id}`)?.scrollIntoView({ block: "nearest" });
+  }, [supplierSearchActiveIndex, supplierSearchLoading, supplierSearchResults]);
 
   useEffect(() => { loadMe(); }, [loadMe]);
+  useEffect(() => {
+    if (approveModalError) approveModalErrorRef.current?.scrollIntoView({ block: "nearest" });
+  }, [approveModalError]);
   useEffect(() => { loadData(); }, [loadData]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      setDebouncedResponsibleFilter(responsibleFilter.trim());
+      setPage(1);
+    }, 300);
+    return () => window.clearTimeout(timeout);
+  }, [responsibleFilter]);
+
+  useEffect(() => {
+    if (supplierFilter === "TODOS") {
+      setSelectedSupplier(null);
+      return;
+    }
+    if (selectedSupplier?.id === supplierFilter) return;
+    let active = true;
+    fetch(`/api/notas/fornecedores?search=${encodeURIComponent(supplierSearch)}&selectedId=${encodeURIComponent(supplierFilter)}`)
+      .then((response) => response.ok ? response.json() : Promise.reject())
+      .then((data: { items: SupplierOption[] }) => {
+        if (active) setSelectedSupplier(data.items.find((item) => item.id === supplierFilter) ?? null);
+      })
+      .catch(() => { if (active) setSelectedSupplier(null); });
+    return () => { active = false; };
+  }, [selectedSupplier?.id, supplierFilter, supplierSearch]);
+
+  useEffect(() => {
+    const query = supplierSearch.trim();
+    if (query.length < 2) {
+      setSupplierSearchResults([]);
+      setSupplierListError(false);
+      setSupplierSearchLoading(false);
+      return;
+    }
+    let active = true;
+    const controller = new AbortController();
+    setSupplierSearchLoading(true);
+    const timeout = window.setTimeout(async () => {
+      setSupplierListError(false);
+      try {
+        const response = await fetch(`/api/notas/fornecedores?search=${encodeURIComponent(query)}&page=${supplierPage}`, { signal: controller.signal });
+        if (!response.ok) throw new Error("supplier_search_failed");
+        const data = await response.json() as { items: SupplierOption[]; hasMore: boolean };
+        if (active) {
+          setSupplierSearchResults((items) => supplierPage === 1 ? data.items : [...items, ...data.items]);
+          setSupplierHasMore(data.hasMore);
+          setSupplierSearchActiveIndex(-1);
+        }
+      } catch {
+        if (active) setSupplierListError(true);
+      } finally {
+        if (active) setSupplierSearchLoading(false);
+      }
+    }, 250);
+    return () => { active = false; window.clearTimeout(timeout); controller.abort(); };
+  }, [supplierSearch, supplierPage]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => setDebouncedTakerFilter(takerFilter.trim()), 300);
@@ -354,16 +420,20 @@ export default function DashboardPage() {
     return () => window.removeEventListener("keydown", closeMenuOnEscape);
   }, [menuState]);
 
-  async function atualizarNota(id: string, payload: Record<string, unknown>) {
+  async function atualizarNota(id: string, payload: Record<string, unknown>, onError?: (message: string) => void) {
     setMenuState(null);
     setMessage("");
+
+    const reportError = onError ?? ((message: string) => {
+      setMessageType("error");
+      setMessage(message);
+    });
 
     try {
       const res = await fetch(`/api/notas/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       if (!res.ok) {
         const error = await res.json().catch(() => null);
-        setMessageType("error");
-        setMessage(error?.error ?? "Não foi possível concluir a ação na nota.");
+        reportError(error?.error ?? "Não foi possível concluir a ação na nota.");
         return false;
       }
 
@@ -372,8 +442,7 @@ export default function DashboardPage() {
       await loadData();
       return true;
     } catch {
-      setMessageType("error");
-      setMessage("Não foi possível comunicar com o servidor. Recarregue a página e tente novamente.");
+      reportError("Não foi possível comunicar com o servidor. Recarregue a página e tente novamente.");
       return false;
     }
   }
@@ -475,37 +544,33 @@ export default function DashboardPage() {
   }
 
   async function aprovarComAvaliacao() {
+    setApproveModalError("");
     if (stepApproval) {
       await concluirAprovacaoDaEtapa();
       return;
     }
     if (!approveModal || !evaluation.rating || !evaluation.qualifica || !evaluation.riskLevel) {
-      setMessageType("error");
-      setMessage("Preencha a pontuação, o campo Qualifica, a classificação de risco e a data de pagamento para aprovar a nota.");
+      setApproveModalError("Preencha a pontuação, o campo Qualifica, a classificação de risco e a data de pagamento para aprovar a nota.");
       return;
     }
 
     if (!purchaseOrder.trim() && !contractPurchaseOrder.trim()) {
-      setMessageType("error");
-      setMessage("Informe a ordem de compra pontual ou a ordem de compra de contrato para aprovar a nota.");
+      setApproveModalError("Informe a ordem de compra pontual ou a ordem de compra de contrato para aprovar a nota.");
       return;
     }
 
     if (!paymentDate) {
-      setMessageType("error");
-      setMessage("Informe a data de pagamento para aprovar a nota.");
+      setApproveModalError("Informe a data de pagamento para aprovar a nota.");
       return;
     }
 
     if (paymentDate < minimumPaymentDate()) {
-      setMessageType("error");
-      setMessage(`A data de pagamento deve ser a partir de ${minimumPaymentDate().split("-").reverse().join("/")}.`);
+      setApproveModalError(`A data de pagamento deve ser a partir de ${minimumPaymentDate().split("-").reverse().join("/")}.`);
       return;
     }
 
     if (!installmentCount || Number(installmentCount) < 1) {
-      setMessageType("error");
-      setMessage("Informe um número de parcelas maior ou igual a 1.");
+      setApproveModalError("Informe um número de parcelas maior ou igual a 1.");
       return;
     }
 
@@ -522,7 +587,7 @@ export default function DashboardPage() {
         riskLevel: evaluation.riskLevel,
         qualifica: evaluation.qualifica
       }
-    });
+    }, setApproveModalError);
     setIsApproving(false);
 
     if (!approved) return;
@@ -629,7 +694,7 @@ export default function DashboardPage() {
     if (myApprovalsOnly) params.set("myApprovals", "true");
     if (supplierFilter !== "TODOS") params.set("supplierId", supplierFilter);
     if (debouncedTakerFilter) params.set("taker", debouncedTakerFilter);
-    if (responsibleFilter !== "TODOS") params.set("responsible", responsibleFilter);
+    if (responsibleFilter.trim()) params.set("responsible", responsibleFilter.trim());
     if (updatedFrom) params.set("updatedFrom", updatedFrom);
     if (updatedTo) params.set("updatedTo", updatedTo);
     if (issueFrom) params.set("issueFrom", issueFrom);
@@ -664,8 +729,8 @@ export default function DashboardPage() {
     workflowStatus ? { key: "workflowStatus", label: WORKFLOW_STATUS_LABEL[workflowStatus], clear: () => setWorkflowStatus("") } : null,
     reviewStatus ? { key: "reviewStatus", label: REVIEW_STATUS_LABEL[reviewStatus], clear: () => setReviewStatus("") } : null,
     statusFilter !== "TODOS" ? { key: "status", label: `Status: ${statusFilter === "LANCADAS" ? "Lançadas" : statusFilter.replaceAll("_", " ")}`, clear: () => setStatusFilter("TODOS") } : null,
-    supplierFilter !== "TODOS" ? { key: "supplier", label: `Fornecedor: ${supplierOptions.find((supplier) => supplier.id === supplierFilter)?.nome ?? "Selecionado"}`, clear: () => setSupplierFilter("TODOS") } : null,
-    responsibleFilter !== "TODOS" ? { key: "responsible", label: `Responsável: ${responsibleFilter}`, clear: () => setResponsibleFilter("TODOS") } : null,
+    supplierFilter !== "TODOS" ? { key: "supplier", label: `Fornecedor: ${selectedSupplier?.nome ?? "Selecionado"}`, clear: () => { setSupplierFilter("TODOS"); setSupplierSearch(""); setSelectedSupplier(null); } } : null,
+    responsibleFilter.trim() ? { key: "responsible", label: `Responsável: ${responsibleFilter}`, clear: () => setResponsibleFilter("") } : null,
     takerFilter.trim() ? { key: "taker", label: `Tomador: ${takerFilter.trim()}`, clear: () => setTakerFilter("") } : null,
     issueFrom || issueTo ? { key: "issue", label: `Emissão: ${issueFrom ? formatInputDate(issueFrom) : "início"} até ${issueTo ? formatInputDate(issueTo) : "fim"}`, clear: () => { setIssueFrom(""); setIssueTo(""); } } : null,
     competenceFrom || competenceTo ? { key: "competence", label: `Competência: ${competenceFrom ? formatInputDate(competenceFrom) : "início"} até ${competenceTo ? formatInputDate(competenceTo) : "fim"}`, clear: () => { setCompetenceFrom(""); setCompetenceTo(""); } } : null,
@@ -673,7 +738,7 @@ export default function DashboardPage() {
   ].filter((filter): filter is { key: string; label: string; clear: () => void } => Boolean(filter));
 
   const hasInvalidDateRange = isInvalidDateRange(issueFrom, issueTo) || isInvalidDateRange(competenceFrom, competenceTo) || isInvalidDateRange(updatedFrom, updatedTo);
-  const activeAdvancedFiltersCount = [fiscalStatus, reviewStatus, workflowStatus, issueFrom || issueTo, competenceFrom || competenceTo, updatedFrom || updatedTo].filter(Boolean).length;
+  const activeAdvancedFiltersCount = [documentType, responsibleFilter.trim(), takerFilter.trim(), fiscalStatus, reviewStatus, workflowStatus, issueFrom || issueTo, competenceFrom || competenceTo, updatedFrom || updatedTo].filter(Boolean).length;
 
   function clearFilters() {
     setStatusFilter("TODOS");
@@ -682,7 +747,9 @@ export default function DashboardPage() {
     setReviewStatus("");
     setWorkflowStatus("");
     setSupplierFilter("TODOS");
-    setResponsibleFilter("TODOS");
+    setSupplierSearch("");
+    setSelectedSupplier(null);
+    setResponsibleFilter("");
     setTakerFilter("");
     setUpdatedFrom("");
     setUpdatedTo("");
@@ -730,45 +797,53 @@ export default function DashboardPage() {
         {myApprovalsOnly && <p className="text-xs text-muted">As aprovações mais antigas aparecem primeiro.</p>}
       </div>
 
-      <section className="space-y-3 rounded-md border border-border bg-surface-container-low p-3 sm:p-4" aria-labelledby="invoice-filters-heading">
+      <section className="space-y-3 bg-white pb-2" aria-labelledby="invoice-filters-heading">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h3 id="invoice-filters-heading" className="text-sm font-semibold text-text">Filtros de busca</h3>
-          <p className="text-xs text-muted">Refine a fila sem perder a visão geral.</p>
         </div>
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-6 xl:items-end">
-          <label className="text-xs font-medium text-slate-600">
-            Tipo de documento
-            <select className="mt-1" value={documentType} onChange={(event) => { setDocumentType(event.target.value as typeof documentType); setPage(1); }}>
-              <option value="">Todos os tipos</option>
-              {Object.entries(DOCUMENT_TYPE_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select>
-          </label>
-          <label className="text-xs font-medium text-slate-600">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto] [&_input]:!border-slate-300 [&_select]:!border-slate-300 [&_input:focus-visible]:!border-brand [&_select:focus-visible]:!border-brand lg:items-start">
+          <div className="relative min-w-0 text-xs font-medium text-slate-600">
+            <label className="block leading-4" htmlFor="supplier-search">Fornecedor</label>
+            <input id="supplier-search" className="mt-1 !h-11 w-full" value={supplierSearch} onChange={(event) => { setSupplierSearchResults([]); setSupplierSearchActiveIndex(-1); setSupplierHasMore(false); setSupplierPage(1); setSupplierSearch(event.target.value); }} onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                setSupplierSearch("");
+                setSupplierSearchActiveIndex(-1);
+              } else if (event.key === "ArrowDown" && !supplierSearchLoading && supplierSearchResults.length) {
+                event.preventDefault();
+                setSupplierSearchActiveIndex((index) => Math.min(index + 1, supplierSearchResults.length - 1));
+              } else if (event.key === "ArrowUp" && !supplierSearchLoading && supplierSearchResults.length) {
+                event.preventDefault();
+                setSupplierSearchActiveIndex((index) => Math.max(index - 1, 0));
+              } else if (event.key === "Enter" && !supplierSearchLoading && supplierSearchResults[supplierSearchActiveIndex]) {
+                event.preventDefault();
+                const supplier = supplierSearchResults[supplierSearchActiveIndex];
+                setSupplierFilter(supplier.id);
+                setSelectedSupplier(supplier);
+                setSupplierSearch("");
+                setSupplierSearchActiveIndex(-1);
+                setPage(1);
+              }
+            }} placeholder="Nome, CNPJ ou código externo" role="combobox" aria-autocomplete="list" aria-expanded={supplierSearch.trim().length >= 2} aria-activedescendant={!supplierSearchLoading && supplierSearch.trim().length >= 2 && supplierSearchResults[supplierSearchActiveIndex] ? `supplier-option-${supplierSearchResults[supplierSearchActiveIndex]?.id}` : undefined} aria-controls="supplier-search-results" aria-describedby="supplier-search-help" />
+            <span id="supplier-search-help" className="mt-1 block text-xs font-normal text-muted">Digite ao menos 2 caracteres para buscar.</span>
+            {supplierFilter !== "TODOS" && selectedSupplier && <div className="mt-2 flex items-center justify-between gap-2 rounded border border-brand/30 bg-white px-2 py-1.5"><span className="truncate">{selectedSupplier.nome}{selectedSupplier.cnpj ? ` · ${selectedSupplier.cnpj}` : ""}</span><button type="button" className="font-semibold text-brand" onClick={() => { setSupplierFilter("TODOS"); setSelectedSupplier(null); setPage(1); }}>Remover</button></div>}
+            {supplierSearch.trim().length >= 2 && <ul id="supplier-search-results" role="listbox" aria-label="Fornecedores encontrados" className="mt-1 max-h-56 w-full overflow-y-auto rounded border border-border bg-white">
+              {supplierSearchLoading && <li className="px-3 py-2 text-muted" role="status">Buscando fornecedores…</li>}
+              {supplierListError && <li className="px-3 py-2 text-rose-700" role="alert">Não foi possível buscar. Tente novamente.</li>}
+              {!supplierSearchLoading && !supplierListError && supplierSearchResults.map((supplier, index) => <li key={supplier.id} id={`supplier-option-${supplier.id}`} role="option" aria-selected={supplierSearchActiveIndex === index}><button type="button" className={`w-full px-3 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand ${supplierSearchActiveIndex === index ? "bg-surface-container-low" : "hover:bg-surface-container-low"}`} onMouseEnter={() => setSupplierSearchActiveIndex(index)} onClick={() => { setSupplierFilter(supplier.id); setSelectedSupplier(supplier); setSupplierSearch(""); setPage(1); }}><span className="block font-medium text-text">{supplier.nome}</span><span className="block text-xs font-normal text-muted">{[supplier.cnpj, supplier.codigoExterno && `Código ${supplier.codigoExterno}`].filter(Boolean).join(" · ") || "Sem identificadores cadastrados"}</span></button></li>)}
+              {!supplierSearchLoading && !supplierListError && supplierSearchResults.length === 0 && <li className="px-3 py-2 font-normal text-muted" role="status">Nenhum fornecedor encontrado.</li>}
+            </ul>}
+            {supplierSearch.trim().length >= 2 && supplierHasMore && !supplierSearchLoading && !supplierListError && <button type="button" className="btn-secondary mt-1" onClick={() => setSupplierPage((current) => current + 1)}>Ver mais fornecedores</button>}
+          </div>
+          <label className="block text-xs font-medium leading-4 text-slate-600">
             Status
-            <select className="mt-1" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+            <select className="mt-1 !h-11 w-full" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
               <option value="TODOS">Todos status</option><option value="LANCADAS">Lançadas</option><option value="AGUARDANDO_APROVACAO">Pendente</option><option value="APROVADO">Aprovada</option><option value="RECUSADO">Reprovada</option><option value="PROCESSADO">Processada</option><option value="DADOS_INCONSISTENTES">Dados inconsistentes</option>
             </select>
           </label>
-          <label className="text-xs font-medium text-slate-600">
-            Empresa/Fornecedor
-            <select className="mt-1" value={supplierFilter} onChange={(e) => { setSupplierFilter(e.target.value); setPage(1); }}>
-              <option value="TODOS">Todos fornecedores</option>{supplierOptions.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.nome}</option>)}
-            </select>
-          </label>
-          <label className="text-xs font-medium text-slate-600">
-            Responsável
-            <select className="mt-1" value={responsibleFilter} onChange={(e) => { setResponsibleFilter(e.target.value); setPage(1); }}>
-              <option value="TODOS">Todos responsáveis</option>{managerOptions.map((manager) => <option key={manager.id} value={manager.nome}>{manager.nome}</option>)}
-            </select>
-          </label>
-          <label className="text-xs font-medium text-slate-600">
-            Tomador
-            <input className="mt-1" value={takerFilter} onChange={(e) => { setTakerFilter(e.target.value); setPage(1); }} placeholder="Buscar tomador" />
-          </label>
-          <div className="flex flex-col gap-2 sm:flex-row md:justify-end">
+          <div className="flex flex-wrap gap-2 sm:col-span-2 lg:col-span-1 lg:pt-5">
             <button
               type="button"
-              className="btn-secondary relative whitespace-nowrap"
+              className="btn-secondary relative !h-11 whitespace-nowrap"
               onClick={() => setShowAdvancedFilters((current) => !current)}
               aria-expanded={showAdvancedFilters}
               aria-controls="advanced-invoice-filters"
@@ -776,7 +851,7 @@ export default function DashboardPage() {
               Mais filtros
               {activeAdvancedFiltersCount > 0 && <span className="ml-2 rounded-full bg-brand px-2 py-0.5 text-xs font-bold text-white">{activeAdvancedFiltersCount}</span>}
             </button>
-            <button type="button" className="btn-secondary whitespace-nowrap" onClick={clearFilters}>Limpar filtros</button>
+            <button type="button" className="btn-secondary !h-11 whitespace-nowrap" onClick={clearFilters}>Limpar filtros</button>
           </div>
         </div>
 
@@ -787,6 +862,21 @@ export default function DashboardPage() {
               <span className="text-xs text-slate-500">Situação e períodos do documento</span>
             </div>
             <div className="grid gap-3 md:grid-cols-3">
+          <label className="text-xs font-medium text-slate-600">
+            Tipo de documento
+            <select className="mt-1" value={documentType} onChange={(event) => { setDocumentType(event.target.value as typeof documentType); setPage(1); }}>
+              <option value="">Todos os tipos</option>
+              {Object.entries(DOCUMENT_TYPE_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </label>
+          <label className="text-xs font-medium text-slate-600">
+            Responsável
+            <input className="mt-1 w-full" type="search" value={responsibleFilter} onChange={(event) => setResponsibleFilter(event.target.value)} placeholder="Buscar por nome" />
+          </label>
+          <label className="text-xs font-medium text-slate-600">
+            Tomador
+            <input className="mt-1" value={takerFilter} onChange={(e) => { setTakerFilter(e.target.value); setPage(1); }} placeholder="Buscar tomador" />
+          </label>
               <label className="text-xs font-medium text-slate-600">Situação fiscal
                 <select className="mt-1" value={fiscalStatus} onChange={(event) => { setFiscalStatus(event.target.value as typeof fiscalStatus); setPage(1); }}><option value="">Todas as situações</option>{Object.entries(FISCAL_STATUS_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
               </label>
@@ -910,7 +1000,6 @@ export default function DashboardPage() {
     {approveModal && <section role="dialog" aria-modal="true" aria-labelledby="approval-modal-title" className="fixed inset-x-2 top-4 z-50 mx-auto max-h-[calc(100svh-2rem)] w-auto max-w-2xl overflow-y-auto rounded-md bg-surface-container-lowest p-4 shadow-elevated sm:inset-x-0 sm:top-8 sm:w-[92vw] sm:p-6" onClick={(e) => e.stopPropagation()}>
       <div className="section-header"><div><h3 id="approval-modal-title" className="section-title">{approveModal.workflowExecution?.status === "ACTIVE" ? "Aprovar nota" : "Avaliação obrigatória do serviço"}</h3><p className="section-description">Nota {approveModal.numeroNota} • fornecedor {approveModal.fornecedor?.nome ?? "Fornecedor pendente"}</p><p className="section-description">Código externo: {approveModal.fornecedor?.codigoExterno ?? "Não informado"}</p>{stepApproval && <p className="section-description">Etapa: {stepApproval.currentStep.name}</p>}</div><span className="badge badge-blue">Aprovação</span></div>
       {approveModal.statusProcessamento === "ERRO" && <div className="mb-4 rounded-md border-2 border-rose-300 bg-rose-50 p-4 text-sm text-rose-950 shadow-sm" role="alert"><p className="font-bold">⚠ Esta nota apresentou erro no processamento</p><p className="mt-1">Revise a causa antes de reaprovar: {approveModal.observacaoValidacao || "consulte o histórico da nota para identificar o erro."}</p></div>}
-      {approveModalError && <div className="mt-4 rounded-md border border-rose-300 bg-rose-50 p-3 text-sm font-medium text-rose-950" role="alert">{approveModalError}</div>}
       {stepApprovalLoading ? <p role="status" className="mt-4 rounded border border-slate-200 bg-slate-50 p-4 text-sm">Carregando os campos desta aprovação…</p> : stepApproval ? <div className="mt-4 space-y-3"><p className="text-sm text-slate-600">Preencha os campos editáveis desta aprovação.</p><WorkflowApprovalFields documentType={approveModal.documentType} policies={stepApproval.currentStep.fields} values={stepApprovalValues} onValueChange={(key, value) => setStepApprovalValues((current) => ({ ...current, [key]: value }))} evaluation={evaluation} onEvaluationChange={(update) => setEvaluation((current) => ({ ...current, ...update }))} />{stepApproval.currentStep.requiresPurchaseOrder && <p className="text-xs text-slate-600">Informe uma ordem de compra ou de contrato.</p>}</div> : <div className="space-y-4">
         <div role="group" aria-labelledby="dashboard-rating-label"><p id="dashboard-rating-label" className="mb-2 text-sm font-semibold text-slate-800">Pontuação do serviço</p><div className="grid grid-cols-1 gap-2 sm:grid-cols-5">{[1, 2, 3, 4, 5].map((rate) => { const description = getRatingLabel(rate); return <button key={rate} type="button" aria-label={`${rate} - ${description}`} title={`${rate} - ${description}`} className={`rounded-md border p-3 text-left text-xs transition ${evaluation.rating === rate ? "border-blue-500 bg-blue-50 text-blue-900 shadow-sm" : "border-slate-200 !bg-white !text-slate-700 hover:!bg-slate-50"}`} onClick={() => setEvaluation((prev) => ({ ...prev, rating: rate as 1 | 2 | 3 | 4 | 5 }))}><strong className="text-base">{rate}</strong><br />{description}</button>; })}</div></div>
         <div className="grid items-start gap-3 sm:grid-cols-3"><label className="approval-field"><span className="approval-field-label">Qualifica?</span><select className="approval-field-control" aria-describedby="dashboard-qualifica-help" value={evaluation.qualifica} onChange={(event) => setEvaluation((prev) => ({ ...prev, qualifica: event.target.value as "SIM" | "NAO" }))}><option value="">Selecione</option><option value="SIM">Sim</option><option value="NAO">Não</option></select><QualificaHelpText id="dashboard-qualifica-help" /></label><label className="approval-field"><span className="approval-field-label">Classificação de risco</span><select className="approval-field-control" value={evaluation.riskLevel} onChange={(event) => setEvaluation((prev) => ({ ...prev, riskLevel: event.target.value as RiskLevel }))}><option value="">Selecione</option><option value="BAIXO">Baixo</option><option value="MEDIO">Médio</option><option value="ALTO">Alto</option></select></label><label className="approval-field"><span className="approval-field-label">Data de pagamento</span><input className="approval-field-control" type="date" min={minimumPaymentDate()} value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} required /><span className="text-xs text-muted">A partir de {minimumPaymentDate().split("-").reverse().join("/")}.</span></label></div>
@@ -921,6 +1010,7 @@ export default function DashboardPage() {
         </div>
         <QualificationProcedureLink />
       </div>}
+      {approveModalError && <div ref={approveModalErrorRef} className="mt-4 rounded-md border border-rose-300 bg-rose-50 p-3 text-sm font-medium text-rose-950" role="alert">{approveModalError}</div>}
       <div className="form-actions mt-5"><button type="button" className="btn-secondary" onClick={fecharModalAprovacao} disabled={isApproving}>Cancelar</button><button type="button" className="btn-primary" onClick={aprovarComAvaliacao} disabled={isApproving || stepApprovalLoading}>{stepApprovalLoading ? "Carregando…" : isApproving ? "Aprovando..." : "Confirmar aprovação"}</button></div>
     </section>}
 

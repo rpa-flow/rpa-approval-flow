@@ -69,6 +69,7 @@ export function buildInvoiceWhere(manager: SessionManager, searchParams: URLSear
     filters.push({
       OR: [
         { responsavelValidacao: { contains: responsible, mode: "insensitive" } },
+        { workflowExecution: { is: { status: "ACTIVE", tasks: { some: { completedAt: null, managerName: { contains: responsible, mode: "insensitive" } } } } } },
         { fornecedor: { managerSuppliers: { some: { manager: { nome: { contains: responsible, mode: "insensitive" } } } } } }
       ]
     });
