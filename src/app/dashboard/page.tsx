@@ -735,37 +735,37 @@ export default function DashboardPage() {
           <h3 id="invoice-filters-heading" className="text-sm font-semibold text-text">Filtros de busca</h3>
           <p className="text-xs text-muted">Refine a fila sem perder a visão geral.</p>
         </div>
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-6 xl:items-end">
-          <label className="text-xs font-medium text-slate-600">
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-[minmax(9rem,0.8fr)_minmax(10rem,0.9fr)_minmax(12rem,1.1fr)_minmax(12rem,1.1fr)_minmax(12rem,1.1fr)_minmax(20rem,auto)] 2xl:items-end">
+          <label className="min-w-0 text-xs font-medium text-slate-600">
             Tipo de documento
-            <select className="mt-1" value={documentType} onChange={(event) => { setDocumentType(event.target.value as typeof documentType); setPage(1); }}>
+            <select className="mt-1 w-full min-w-0" value={documentType} onChange={(event) => { setDocumentType(event.target.value as typeof documentType); setPage(1); }}>
               <option value="">Todos os tipos</option>
               {Object.entries(DOCUMENT_TYPE_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
           </label>
-          <label className="text-xs font-medium text-slate-600">
+          <label className="min-w-0 text-xs font-medium text-slate-600">
             Status
-            <select className="mt-1" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+            <select className="mt-1 w-full min-w-0" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
               <option value="TODOS">Todos status</option><option value="LANCADAS">Lançadas</option><option value="AGUARDANDO_APROVACAO">Pendente</option><option value="APROVADO">Aprovada</option><option value="RECUSADO">Reprovada</option><option value="PROCESSADO">Processada</option><option value="DADOS_INCONSISTENTES">Dados inconsistentes</option>
             </select>
           </label>
-          <label className="text-xs font-medium text-slate-600">
+          <label className="min-w-0 text-xs font-medium text-slate-600">
             Empresa/Fornecedor
-            <select className="mt-1" value={supplierFilter} onChange={(e) => { setSupplierFilter(e.target.value); setPage(1); }}>
+            <select className="mt-1 w-full min-w-0" value={supplierFilter} onChange={(e) => { setSupplierFilter(e.target.value); setPage(1); }}>
               <option value="TODOS">Todos fornecedores</option>{supplierOptions.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.nome}</option>)}
             </select>
           </label>
-          <label className="text-xs font-medium text-slate-600">
+          <label className="min-w-0 text-xs font-medium text-slate-600">
             Responsável
-            <select className="mt-1" value={responsibleFilter} onChange={(e) => { setResponsibleFilter(e.target.value); setPage(1); }}>
+            <select className="mt-1 w-full min-w-0" value={responsibleFilter} onChange={(e) => { setResponsibleFilter(e.target.value); setPage(1); }}>
               <option value="TODOS">Todos responsáveis</option>{managerOptions.map((manager) => <option key={manager.id} value={manager.nome}>{manager.nome}</option>)}
             </select>
           </label>
-          <label className="text-xs font-medium text-slate-600">
+          <label className="min-w-0 text-xs font-medium text-slate-600">
             Tomador
-            <input className="mt-1" value={takerFilter} onChange={(e) => { setTakerFilter(e.target.value); setPage(1); }} placeholder="Buscar tomador" />
+            <input className="mt-1 w-full min-w-0" value={takerFilter} onChange={(e) => { setTakerFilter(e.target.value); setPage(1); }} placeholder="Buscar tomador" />
           </label>
-          <div className="flex flex-col gap-2 sm:flex-row md:justify-end">
+          <div className="grid min-w-0 grid-cols-1 gap-2 md:grid-cols-2">
             <button
               type="button"
               className="btn-secondary relative whitespace-nowrap"
