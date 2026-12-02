@@ -210,6 +210,8 @@ export default function NotaDetalhePage() {
   const [stepOperationKey, setStepOperationKey] = useState("");
   const [isLoadingStepApproval, setIsLoadingStepApproval] = useState(false);
   const [rejectionObservation, setRejectionObservation] = useState("");
+  const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
+  const [rejectionError, setRejectionError] = useState("");
   const [isRejecting, setIsRejecting] = useState(false);
   const [isResumingApproval, setIsResumingApproval] = useState(false);
   const [statusChange, setStatusChange] = useState<{ status: Exclude<InvoiceStatus, "APROVADO">; reason: string }>({ status: "AGUARDANDO_APROVACAO", reason: "" });
@@ -330,8 +332,7 @@ export default function NotaDetalhePage() {
 
     const observation = rejectionObservation.trim();
     if (!observation) {
-      setMessageType("error");
-      setMessage("Informe a observação para recusar a nota.");
+      setRejectionError("Informe a observação para recusar a nota.");
       return;
     }
 
@@ -351,18 +352,18 @@ export default function NotaDetalhePage() {
 
       if (!res.ok) {
         const error = await res.json().catch(() => null);
-        setMessageType("error");
-        setMessage(error?.error ?? "Não foi possível reprovar a nota.");
+        setRejectionError(error?.error ?? "Não foi possível reprovar a nota.");
         return;
       }
 
+      setIsRejectModalOpen(false);
+      setRejectionError("");
       setMessageType("success");
       setMessage("Nota reprovada com sucesso.");
       setRejectionObservation("");
       await loadData();
     } catch {
-      setMessageType("error");
-      setMessage("Não foi possível comunicar com o servidor para reprovar a nota. Recarregue a página e tente novamente.");
+      setRejectionError("Não foi possível comunicar com o servidor para reprovar a nota. Recarregue a página e tente novamente.");
     } finally {
       setIsRejecting(false);
     }
@@ -770,7 +771,8 @@ export default function NotaDetalhePage() {
         {canReviewFiscal && invoice.fiscalDocument && <FiscalReviewActions invoiceId={invoice.id} versions={invoice.fiscalDocument.versions} reasons={invoice.adminReview?.status === "PENDENTE" ? invoice.adminReview.motivos : []} companyCnpj={invoice.empresa?.cnpj ?? invoice.tomadorCnpj} supplierCnpj={invoice.prestadorCnpj} canReopen={canReopen} onChanged={() => loadData(false)} />}
         {invoice.fiscalDocument && <FiscalHistory data={invoice.fiscalDocument} />}
 
-        {approvalInfo?.execution.status === "ACTIVE" && <section className="card space-y-3"><div><h3 className="section-title">Etapa de aprovação</h3><p className="section-description">{approvalInfo.currentStep?.name ?? "Aprovação em andamento"}</p></div><p className="text-sm text-slate-600">Responsáveis: {approvalInfo.tasks.filter((task) => !task.completedAt).map((task) => task.managerName).join(", ") || "Aguardando responsável"}</p>{canApproveWorkflow ? <button type="button" className="btn-primary w-full" onClick={abrirModalAprovacao}>Aprovar nota</button> : <p className="text-sm text-slate-600">Esta aprovação está atribuída a outro responsável.</p>}</section>}
+        {approvalInfo?.execution.status === "ACTIVE" && <section className="card space-y-3"><div><h3 className="section-title">Etapa de aprovação</h3><p className="section-description">{approvalInfo.currentStep?.name ?? "Aprovação em andamento"}</p></div><p className="text-sm text-slate-600">Responsáveis: {approvalInfo.tasks.filter((task) => !task.completedAt).map((task) => task.managerName).join(", ") || "Aguardando responsável"}</p>{canApproveWorkflow ? <><button type="button" className="btn-primary w-full" onClick={abrirModalAprovacao}>Aprovar nota</button>{canReject && <button type="button" className="btn-secondary w-full border-rose-300 !text-rose-700 hover:!bg-rose-50" onClick={() => { setRejectionObservation(""); setRejectionError(""); setIsRejectModalOpen(true); }}>Reprovar nota</button>}</> : <p className="text-sm text-slate-600">Esta aprovação está atribuída a outro responsável.</p>}</section>}
+        {canReject && approvalInfo?.execution.status !== "ACTIVE" && <section className="card space-y-3 border-rose-200 bg-rose-50/50"><div><h3 className="section-title">Reprovar nota</h3><p className="section-description">A observação será registrada no histórico.</p></div><button type="button" className="btn-secondary w-full border-rose-300 !text-rose-700 hover:!bg-rose-100" onClick={() => { setRejectionObservation(""); setRejectionError(""); setIsRejectModalOpen(true); }}>Reprovar nota</button></section>}
         {approvalInfo?.execution.status === "BLOCKED" && <section className="card space-y-3 border-amber-200 bg-amber-50/50"><div><h3 className="section-title">Aprovação aguardando responsável</h3><p className="section-description">{approvalInfo.currentStep?.name ?? "Etapa pendente"}</p></div><p className="text-sm text-slate-700">A etapa será encaminhada quando houver um responsável ativo.</p>{approvalInfo.canResume && <button type="button" className="btn-secondary w-full" disabled={isResumingApproval} onClick={resumeApproval}>{isResumingApproval ? "Retomando…" : "Retomar aprovação"}</button>}</section>}
 
         {!isFiscal && me?.manager.role === "ADMIN" && (!approvalInfo || isCompletedWorkflow) && <section className="card space-y-4 border-blue-200 bg-blue-50/40 ring-1 ring-blue-100">
@@ -814,15 +816,6 @@ export default function NotaDetalhePage() {
           <button type="button" className="btn-primary w-full" onClick={sendStatusCommunication} disabled={isSendingCommunication || communication.status === invoice.status || (isCompletedWorkflow && communication.status === "PROCESSADO" ? !codigoDelphiProcessing.trim() : (!selectedRecipients.length && !recipientDraftIsValidEmail) || (Boolean(recipientDraft.trim()) && !recipientDraftIsValidEmail) || !communication.reason.trim())}>{isSendingCommunication ? "Salvando..." : isCompletedWorkflow && communication.status === "DADOS_INCONSISTENTES" ? "Sinalizar inconsistência e enviar e-mail" : isCompletedWorkflow ? "Marcar como processada" : "Alterar status e enviar e-mail"}</button>
         </section>}
 
-
-        {canReject && <section className="card space-y-4 border-rose-200 bg-rose-50/50 ring-1 ring-rose-100">
-          <div>
-            <h3 className="section-title">Reprovar nota</h3>
-            <p className="section-description">Recuse a nota diretamente, sem precisar aprová-la antes. A observação é obrigatória e será registrada no histórico.</p>
-          </div>
-          <label className="approval-field"><span className="approval-field-label">Observação obrigatória</span><textarea className="approval-field-control" value={rejectionObservation} onChange={(event) => setRejectionObservation(event.target.value)} rows={4} maxLength={500} placeholder="Descreva o motivo da recusa" required /></label>
-          <button type="button" className="btn-primary w-full !bg-rose-700 hover:!bg-rose-800" onClick={recusarNota} disabled={isRejecting || !rejectionObservation.trim()}>{isRejecting ? "Registrando..." : "Reprovar nota"}</button>
-        </section>}
 
         {canChangeApprovedStatus && <section id="revogar-aprovacao" className="card space-y-4 border-amber-200 bg-amber-50/50 scroll-mt-6 ring-1 ring-amber-100">
           <div>
@@ -871,6 +864,16 @@ export default function NotaDetalhePage() {
       </section>
     </>}
 
+    {isRejectModalOpen && canReject && <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/50 p-3 pt-[10vh] backdrop-blur-sm sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget && !isRejecting) setIsRejectModalOpen(false); }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="reject-modal-title" className="w-full max-w-lg rounded-md bg-surface-container-lowest p-5 shadow-elevated sm:p-6">
+        <div className="section-header"><div><h2 id="reject-modal-title" className="section-title">Reprovar nota</h2><p className="section-description">Nota {invoice?.numeroNota}. A recusa será registrada no histórico e não poderá ser desfeita por esta tela.</p></div><span className="badge bg-rose-100 text-rose-800">Recusa</span></div>
+        {rejectionError && <p className="mt-4 rounded-md border border-rose-300 bg-rose-50 p-3 text-sm text-rose-900" role="alert">{rejectionError}</p>}
+        <label className="approval-field mt-4"><span className="approval-field-label">Motivo da recusa <span className="text-rose-700">(obrigatório)</span></span><textarea autoFocus className="approval-field-control" value={rejectionObservation} onChange={(event) => { setRejectionObservation(event.target.value); setRejectionError(""); }} rows={4} maxLength={500} placeholder="Descreva por que a nota está sendo recusada" required /></label>
+        <div className="form-actions mt-5"><button type="button" className="btn-secondary" onClick={() => setIsRejectModalOpen(false)} disabled={isRejecting}>Cancelar</button><button type="button" className="btn-primary !bg-rose-700 hover:!bg-rose-800" onClick={recusarNota} disabled={isRejecting || !rejectionObservation.trim()}>{isRejecting ? "Registrando…" : "Confirmar reprovação"}</button></div>
+      </section>
+    </div>}
+
   </AppLayout>;
 }
+
 
