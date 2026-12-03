@@ -1,5 +1,6 @@
 "use client";
 
+import { InvoiceRejectionDialog } from "@/app/components/invoice-rejection-dialog";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { MainHeader } from "@/app/components/main-header";
@@ -52,7 +53,7 @@ type Invoice = {
   numeroParcelas: number;
   dataLancamentoDelphi?: string | null;
   dataPagamento?: string | null;
-  workflowExecution?: { status: string; tasks: Array<{ managerId: string; managerName: string; assignedAt: string; step: { name: string; fields: Array<{ fieldKey: string; mode: string }> } }> } | null;
+  workflowExecution?: { id: string; revision: number; status: string; tasks: Array<{ managerId: string; managerName: string; assignedAt: string; step: { name: string; fields: Array<{ fieldKey: string; mode: string }> } }> } | null;
 };
 
 function workflowFieldVisible(invoice: Invoice, key: string) {
@@ -262,8 +263,6 @@ export default function DashboardPage() {
   const [stepApprovalValues, setStepApprovalValues] = useState<Record<string, string>>({});
   const [stepOperationKey, setStepOperationKey] = useState("");
   const [rejectModal, setRejectModal] = useState<Invoice | null>(null);
-  const [rejectionObservation, setRejectionObservation] = useState("");
-  const [isRejecting, setIsRejecting] = useState(false);
   const [evaluation, setEvaluation] = useState<ApprovalEvaluation>({ rating: null, qualifica: "", riskLevel: "", comment: "" });
   const [paymentDate, setPaymentDate] = useState("");
   const [purchaseOrder, setPurchaseOrder] = useState("");
@@ -438,40 +437,10 @@ export default function DashboardPage() {
     setEvaluation({ rating: null, qualifica: "", riskLevel: "", comment: "" });
   }
 
-  function abrirModalRecusa(invoice: Invoice) {
-    setRejectModal(invoice);
-    setRejectionObservation("");
-    setMenuState(null);
-  }
-
   function handleMenuAction(event: React.MouseEvent<HTMLButtonElement>, action: () => void) {
     event.preventDefault();
     event.stopPropagation();
     action();
-  }
-
-  async function recusarNota() {
-    if (!rejectModal) return;
-
-    const observation = rejectionObservation.trim();
-    if (!observation) {
-      setMessageType("error");
-      setMessage("Informe a observação para recusar a nota.");
-      return;
-    }
-
-    setIsRejecting(true);
-    const refused = await atualizarNota(rejectModal.id, {
-      status: "RECUSADO",
-      reason: observation,
-      observacaoValidacao: observation
-    });
-    setIsRejecting(false);
-
-    if (!refused) return;
-
-    setRejectModal(null);
-    setRejectionObservation("");
   }
 
   async function aprovarComAvaliacao() {
@@ -702,6 +671,13 @@ export default function DashboardPage() {
     return (!invoice.workflowExecution || invoice.workflowExecution.status === "COMPLETED") && ["AGUARDANDO_APROVACAO", "RECUSADO", "DADOS_INCONSISTENTES"].includes(invoice.status);
   }
 
+  function canRejectFromRow(invoice: Invoice) {
+    if (!canApproveFromRow(invoice)) return false;
+    if (invoice.adminReview && invoice.adminReview.status !== "LIBERADA") return false;
+    if (invoice.workflowExecution?.status === "ACTIVE") return invoice.status === "AGUARDANDO_APROVACAO";
+    return ["AGUARDANDO_APROVACAO", "DADOS_INCONSISTENTES"].includes(invoice.status);
+  }
+
   return <AppLayout onClick={() => setMenuState(null)}>
     <MainHeader title="Central operacional de notas fiscais" subtitle={me ? `${me.manager.nome} (${me.manager.email})` : undefined} />
 
@@ -845,6 +821,7 @@ export default function DashboardPage() {
               const currentTask = activeTasks.find((task) => task.managerId === me?.manager.id) ?? activeTasks[0];
               const waitingTime = formatWaitingTime(currentTask?.assignedAt);
               const canApprove = canApproveFromRow(invoice);
+              const canReject = canRejectFromRow(invoice);
               const fiscal = isNewDocumentType(invoice.documentType);
               const canExpand = fiscal || !invoice.workflowExecution || invoice.workflowExecution.status === "COMPLETED";
               const value = fiscal ? invoice.referenceValue : invoice.valorParaAprovacao ?? invoice.valorServico;
@@ -860,7 +837,9 @@ export default function DashboardPage() {
                 <td className="px-1.5 py-2 text-center"><div className="flex flex-col items-center gap-1"><span className={`badge ${STATUS_COLORS[invoice.status] ?? "badge-slate"}`}>{invoice.status.replaceAll("_", " ")}</span>{fiscal && invoice.fiscalStatus && <span className="text-xs text-slate-700">{FISCAL_STATUS_LABEL[invoice.fiscalStatus]}</span>}{invoice.adminReview && <span className={`badge ${invoice.adminReview.status === "PENDENTE" ? "badge-warning" : "badge-slate"}`}>{REVIEW_STATUS_LABEL[invoice.adminReview.status]}</span>}{workflowLabel && <span className="text-xs text-slate-700">{workflowLabel}</span>}{!fiscal && invoice.statusProcessamento === "ERRO" && <span className="badge bg-rose-700 text-white ring-2 ring-rose-200">⚠ Erro no processamento</span>}</div></td>
                 <td className="px-2 py-2 text-left text-slate-700">{invoice.workflowExecution && invoice.workflowExecution.status !== "COMPLETED" ? invoice.workflowExecution.tasks.map((task) => task.managerName).join(", ") || "Aguardando responsável" : getResponsibleName(invoice)}</td>
                 <td className="px-1.5 py-2 text-center text-slate-600" style={{ minWidth: "5.75rem", whiteSpace: "nowrap", overflowWrap: "normal", wordBreak: "normal" }}><span title={new Date(invoice.dataAtualizacao).toLocaleString("pt-BR")} style={{ whiteSpace: "nowrap", overflowWrap: "normal", wordBreak: "normal" }}>{formatRelativeUpdate(invoice.dataAtualizacao)}</span></td>
-                <td className="px-1.5 py-2 text-center" style={{ minWidth: canApprove ? "9.5rem" : "5.5rem", whiteSpace: "nowrap", overflowWrap: "normal", wordBreak: "normal" }}><div className="dashboard-row-actions flex items-center justify-center gap-1">{canApprove && <button type="button" className="btn-primary min-h-0 whitespace-nowrap px-2 py-1 text-sm" onClick={(event) => { event.stopPropagation(); void abrirModalAprovacao(invoice); }}>Aprovar</button>}<button type="button" aria-label={`Mais ações para nota ${invoice.numeroNota}`} className="btn-secondary min-h-0 whitespace-nowrap px-2 py-1 text-sm" onClick={(e) => { e.stopPropagation(); const r = (e.currentTarget as HTMLButtonElement).getBoundingClientRect(); setMenuState({ invoice, x: Math.max(8, Math.min(r.right - 208, window.innerWidth - 248)), y: Math.min(r.bottom + 6, window.innerHeight - 260) }); }}>{canApprove ? "Mais" : "Ações"} ▾</button></div></td>
+                <td className="px-1.5 py-2 text-center" style={{ minWidth: canReject ? "15rem" : canApprove ? "9.5rem" : "5.5rem", whiteSpace: "nowrap", overflowWrap: "normal", wordBreak: "normal" }}><div className="dashboard-row-actions flex items-center justify-center gap-1">{canApprove && <button type="button" className="btn-primary min-h-0 whitespace-nowrap px-2 py-1 text-sm" onClick={(event) => { event.stopPropagation(); void abrirModalAprovacao(invoice); }}>Aprovar</button>}
+                  {canReject && <button type="button" aria-label={`Reprovar nota ${invoice.numeroNota}`} className="btn-secondary btn-danger min-h-0 px-2 py-1 text-sm" onClick={(event) => { event.stopPropagation(); setMenuState(null); setRejectModal(invoice); }}>Reprovar</button>}
+                  <button type="button" aria-label={`Mais ações para nota ${invoice.numeroNota}`} className="btn-secondary min-h-0 whitespace-nowrap px-2 py-1 text-sm" onClick={(e) => { e.stopPropagation(); const r = (e.currentTarget as HTMLButtonElement).getBoundingClientRect(); setMenuState({ invoice, x: Math.max(8, Math.min(r.right - 208, window.innerWidth - 248)), y: Math.min(r.bottom + 6, window.innerHeight - 260) }); }}>{canApprove ? "Mais" : "Ações"} ▾</button></div></td>
               </tr>
               {expandedId === invoice.id && canExpand && <tr><td colSpan={9} className="bg-slate-50 p-0"><div id={`invoice-summary-${invoice.id}`} className="grid gap-3 px-4 py-4 text-xs text-slate-700 sm:grid-cols-3">
                 {fiscal ? <>
@@ -891,7 +870,6 @@ export default function DashboardPage() {
 
     {menuState && <button type="button" aria-label="Fechar menu de ações" className="fixed inset-0 z-40 cursor-default bg-transparent" onClick={() => setMenuState(null)} />}
     {menuState && <div className="fixed z-50 w-[calc(100vw-1rem)] max-w-60 rounded-md border border-border bg-surface-container-lowest p-2 shadow-elevated" style={{ left: menuState.x, top: menuState.y }} onClick={(e) => e.stopPropagation()}>
-      {!isNewDocumentType(menuState.invoice.documentType) && (!menuState.invoice.workflowExecution || menuState.invoice.workflowExecution.status === 'COMPLETED') && ['AGUARDANDO_APROVACAO', 'DADOS_INCONSISTENTES'].includes(menuState.invoice.status) && me?.manager.role !== 'FORNECEDOR' && <button type="button" className="w-full rounded !bg-white px-3 py-2 text-left text-sm font-semibold !text-rose-700 hover:!bg-rose-50" onClick={(event) => handleMenuAction(event, () => abrirModalRecusa(menuState.invoice))}>⛔ Reprovar</button>}
       {!isNewDocumentType(menuState.invoice.documentType) && menuState.invoice.status === 'APROVADO' && me?.manager.role !== 'FORNECEDOR' && <button type="button" className="w-full rounded !bg-white px-3 py-2 text-left text-sm font-semibold !text-amber-700 hover:!bg-amber-50" onClick={(event) => handleMenuAction(event, () => { router.push(`/notas/${menuState.invoice.id}#revogar-aprovacao`); setMenuState(null); })}>↩️ Revogar aprovação</button>}
       <button type="button" className="w-full rounded !bg-white px-3 py-2 text-left text-sm font-semibold !text-slate-700 hover:!bg-slate-50" onClick={(event) => handleMenuAction(event, () => { router.push(`/notas/${menuState.invoice.id}`); setMenuState(null); })}>🔎 Ver detalhes</button>
       <button type="button" className="w-full rounded !bg-white px-3 py-2 text-left text-sm font-semibold !text-slate-700 hover:!bg-slate-50" onClick={(event) => handleMenuAction(event, () => { setExpandedId(menuState.invoice.id); setMenuState(null); })}>▾ Expandir resumo</button>
@@ -899,12 +877,17 @@ export default function DashboardPage() {
     </div>}
 
 
-    {rejectModal && <div className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-sm" onClick={() => setRejectModal(null)} />}
-    {rejectModal && <section role="dialog" aria-modal="true" aria-labelledby="reject-modal-title" className="fixed inset-x-2 top-4 z-50 mx-auto w-auto max-w-lg rounded-md bg-surface-container-lowest p-4 shadow-elevated sm:inset-x-0 sm:top-24 sm:w-[92vw] sm:p-6" onClick={(e) => e.stopPropagation()}>
-      <div className="section-header"><div><h3 id="reject-modal-title" className="section-title">Reprovar nota</h3><p className="section-description">Informe a observação obrigatória para recusar a nota {rejectModal.numeroNota}.</p></div><span className="badge bg-rose-100 text-rose-800">Recusa</span></div>
-      <label className="approval-field mt-4"><span className="approval-field-label">Observação obrigatória</span><textarea className="approval-field-control" value={rejectionObservation} onChange={(event) => setRejectionObservation(event.target.value)} rows={5} maxLength={500} placeholder="Descreva o motivo da recusa" required /></label>
-      <div className="form-actions mt-5"><button type="button" className="btn-secondary" onClick={() => setRejectModal(null)}>Cancelar</button><button type="button" className="btn-primary !bg-rose-700 hover:!bg-rose-800" onClick={recusarNota} disabled={isRejecting || !rejectionObservation.trim()}>{isRejecting ? "Registrando..." : "Confirmar reprovação"}</button></div>
-    </section>}
+    {rejectModal && <InvoiceRejectionDialog
+      invoice={rejectModal}
+      execution={rejectModal.workflowExecution?.status === "ACTIVE" ? rejectModal.workflowExecution : undefined}
+      onCancel={() => setRejectModal(null)}
+      onRejected={() => {
+        setRejectModal(null);
+        setMessageType("success");
+        setMessage("Nota reprovada com sucesso.");
+        void loadData();
+      }}
+    />}
 
     {approveModal && <div className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-sm" onClick={fecharModalAprovacao} />}
     {approveModal && <section role="dialog" aria-modal="true" aria-labelledby="approval-modal-title" className="fixed inset-x-2 top-4 z-50 mx-auto max-h-[calc(100svh-2rem)] w-auto max-w-2xl overflow-y-auto rounded-md bg-surface-container-lowest p-4 shadow-elevated sm:inset-x-0 sm:top-8 sm:w-[92vw] sm:p-6" onClick={(e) => e.stopPropagation()}>
