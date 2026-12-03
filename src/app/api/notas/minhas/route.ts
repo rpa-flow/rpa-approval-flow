@@ -123,7 +123,7 @@ export async function GET(request: NextRequest) {
       aliquota: true,
       criadoPorId: true,
       adminReview: { select: { status: true, motivos: true, valorConfirmado: true } },
-      workflowExecution: { select: { status: true, tasks: { where: { completedAt: null }, select: activeTaskSelect, orderBy: { assignedAt: "asc" } } } },
+      workflowExecution: { select: { id: true, revision: true, status: true, tasks: { where: { completedAt: null }, select: activeTaskSelect, orderBy: { assignedAt: "asc" } } } },
       fornecedor: {
         select: {
           id: true,

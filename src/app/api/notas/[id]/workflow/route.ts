@@ -21,6 +21,8 @@ export async function GET(_: Request, { params }: { params: { id: string } }) {
   const isAssigned = currentTasks.some((task) => task.managerId === manager.id);
   if (!(await canReadInvoice(manager, params.id))) return NextResponse.json({ error: "Workflow não encontrado." }, { status: 404 });
   const { xmlOriginal, adminReview, ...invoice } = execution.invoice;
+  const canDecide = (!adminReview || adminReview.status === "LIBERADA")
+    && execution.status === "ACTIVE" && manager.role !== "FORNECEDOR" && isAssigned;
   let descricaoServico: string | null = invoice.descricaoServico ?? invoice.nbsDescricao;
   if (xmlOriginal && (!invoice.documentType || invoice.documentType === "NFSE")) {
     try { descricaoServico = parseNFSeXml(xmlOriginal).descricaoServico ?? descricaoServico; } catch { /* Usa o valor persistido. */ }
@@ -31,8 +33,8 @@ export async function GET(_: Request, { params }: { params: { id: string } }) {
     execution: { id: execution.id, versionId: execution.versionId, status: execution.status, revision: execution.revision },
     tasks: execution.tasks.map((task) => ({ id: task.id, managerName: task.managerName, stepName: task.step.name, assignedAt: task.assignedAt, completedAt: task.completedAt })),
     currentStep: current ? { id: current.step.id, name: current.step.name, managerId: current.managerId, fields: current.step.fields, requiresPurchaseOrder: current.step.requiresPurchaseOrder } : null,
-    canComplete: (!adminReview || adminReview.status === "LIBERADA") && execution.status === "ACTIVE" && manager.role !== "FORNECEDOR" && isAssigned,
-    canReject: (invoice.documentType === "NFE" || invoice.documentType === "CTE") && (!adminReview || adminReview.status === "LIBERADA") && execution.status === "ACTIVE" && manager.role !== "FORNECEDOR" && isAssigned,
+    canComplete: canDecide,
+    canReject: canDecide && invoice.status === "AGUARDANDO_APROVACAO",
     canResume: manager.role === "ADMIN" && execution.status === "BLOCKED"
   });
 }
