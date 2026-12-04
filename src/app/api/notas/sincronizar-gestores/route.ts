@@ -4,6 +4,7 @@ import { getSessionManager } from "@/lib/auth";
 import { invoicesAvailableForApproval, legacyInvoiceTypes } from "@/lib/invoice-admin-review-access";
 import { sendApprovalRequestEmail } from "@/lib/email";
 import { prisma } from "@/lib/prisma";
+import { createWorkflowStepAssignments } from "@/lib/workflow/assignees";
 
 const inputSchema = z.object({ cursor: z.string().min(1).optional() }).strict();
 const BATCH_SIZE = 10;
@@ -31,7 +32,7 @@ export async function POST(request: NextRequest) {
     where: {
       AND: [
         invoicesAvailableForApproval(),
-        legacyInvoiceTypes,
+        { OR: [legacyInvoiceTypes, { workflowExecution: { is: { status: "ACTIVE" } } }] },
         { status: "AGUARDANDO_APROVACAO", processada: false, statusProcessamento: "PENDENTE" },
         ...(parsed.data.cursor ? [{ id: { gt: parsed.data.cursor } }] : [])
       ]
@@ -44,13 +45,21 @@ export async function POST(request: NextRequest) {
       codigoIdentificador: true,
       status: true,
       gestoresSincronizadosIds: true,
+      workflowExecution: {
+        select: {
+          id: true,
+          revision: true,
+          status: true,
+          tasks: { select: { id: true, stepId: true, managerId: true, managerName: true, managerEmail: true, completedAt: true, step: { select: { name: true, responsibilityMode: true, position: true } } } }
+        }
+      },
       fornecedor: {
         select: {
           id: true,
           nome: true,
           managerSuppliers: {
-            where: { manager: { role: "GESTOR" } },
-            select: { manager: { select: { id: true, email: true } } }
+            where: { manager: { role: "GESTOR", ativo: true } },
+            select: { manager: { select: { id: true, nome: true, email: true, ativo: true, role: true } } }
           }
         }
       }
@@ -82,6 +91,61 @@ export async function POST(request: NextRequest) {
 
     const currentManagerIds = invoice.fornecedor.managerSuppliers.map((link) => link.manager.id).sort();
     const previousManagerIds = [...invoice.gestoresSincronizadosIds].sort();
+    const execution = invoice.workflowExecution;
+    const pendingTasks = execution?.tasks.filter((task) => !task.completedAt) ?? [];
+    const untouchedSupplierStep = execution?.status === "ACTIVE"
+      && execution.tasks.length > 0
+      && execution.tasks.every((task) => !task.completedAt && task.stepId === pendingTasks[0]?.stepId)
+      && pendingTasks[0]?.step.responsibilityMode === "SUPPLIER_MANAGERS";
+    const currentTaskManagerIds = pendingTasks.map((task) => task.managerId).sort();
+    const workflowAssignmentsDiffer = Boolean(untouchedSupplierStep && currentManagerIds.length > 0 && !sameIds(currentTaskManagerIds, currentManagerIds));
+
+    if (workflowAssignmentsDiffer && execution) {
+      const now = new Date();
+      const activeStepId = pendingTasks[0].stepId;
+      const newAssignees = invoice.fornecedor.managerSuppliers.map(({ manager }) => manager);
+      const replacedManagerIds = currentTaskManagerIds;
+      const reassigned = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${invoice.id} FOR UPDATE`;
+        const changedExecution = await tx.invoiceWorkflow.updateMany({
+          where: { id: execution.id, status: "ACTIVE", revision: execution.revision },
+          data: { revision: { increment: 1 } }
+        });
+        if (!changedExecution.count) return false;
+        await tx.invoiceWorkflowTask.updateMany({
+          where: { executionId: execution.id, stepId: activeStepId, completedAt: null },
+          data: { completedAt: now }
+        });
+        await createWorkflowStepAssignments(tx, {
+          executionId: execution.id,
+          invoiceId: invoice.id,
+          stepId: activeStepId,
+          assignees: newAssignees
+        });
+        await tx.invoice.update({ where: { id: invoice.id }, data: { gestoresSincronizadosIds: currentManagerIds } });
+        await tx.noteAuditLog.create({ data: {
+          invoiceId: invoice.id,
+          actorId: manager.id,
+          actorName: manager.nome,
+          actorEmail: manager.email,
+          actionType: "MANAGERS_SYNCED",
+          actionDescription: `Responsáveis da etapa ${pendingTasks[0].step.name} atualizados antes do início das aprovações.`,
+          beforeData: { managerIds: replacedManagerIds },
+          afterData: { managerIds: currentManagerIds, executionId: execution.id, stepId: activeStepId }
+        } });
+        return true;
+      });
+      if (reassigned) {
+        changed += 1;
+        supplierResult.changed += 1;
+      } else {
+        unchanged += 1;
+        supplierResult.unchanged += 1;
+      }
+      supplierResults.set(invoice.fornecedor.id, supplierResult);
+      continue;
+    }
+
     if (sameIds(previousManagerIds, currentManagerIds)) {
       unchanged += 1;
       supplierResult.unchanged += 1;
