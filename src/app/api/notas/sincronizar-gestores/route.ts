@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
           id: true,
           nome: true,
           managerSuppliers: {
-            where: { manager: { role: "GESTOR", ativo: true } },
+            where: { manager: { role: { in: ["GESTOR", "ADMIN"] }, ativo: true } },
             select: { manager: { select: { id: true, nome: true, email: true, ativo: true, role: true } } }
           }
         }
@@ -89,7 +89,8 @@ export async function POST(request: NextRequest) {
     };
     supplierResult.notesFound += 1;
 
-    const currentManagerIds = invoice.fornecedor.managerSuppliers.map((link) => link.manager.id).sort();
+    const currentWorkflowManagerIds = invoice.fornecedor.managerSuppliers.map((link) => link.manager.id).sort();
+    const currentManagerIds = invoice.fornecedor.managerSuppliers.filter((link) => link.manager.role === "GESTOR").map((link) => link.manager.id).sort();
     const previousManagerIds = [...invoice.gestoresSincronizadosIds].sort();
     const execution = invoice.workflowExecution;
     const pendingTasks = execution?.tasks.filter((task) => !task.completedAt) ?? [];
@@ -98,7 +99,7 @@ export async function POST(request: NextRequest) {
       && execution.tasks.every((task) => !task.completedAt && task.stepId === pendingTasks[0]?.stepId)
       && pendingTasks[0]?.step.responsibilityMode === "SUPPLIER_MANAGERS";
     const currentTaskManagerIds = pendingTasks.map((task) => task.managerId).sort();
-    const workflowAssignmentsDiffer = Boolean(untouchedSupplierStep && currentManagerIds.length > 0 && !sameIds(currentTaskManagerIds, currentManagerIds));
+    const workflowAssignmentsDiffer = Boolean(untouchedSupplierStep && currentManagerIds.length > 0 && !sameIds(currentTaskManagerIds, currentWorkflowManagerIds));
 
     if (workflowAssignmentsDiffer && execution) {
       const now = new Date();
@@ -115,7 +116,7 @@ export async function POST(request: NextRequest) {
         });
         if (!changedExecution.count) return false;
         await tx.invoiceWorkflowTask.updateMany({
-          where: { executionId: execution.id, stepId: activeStepId, completedAt: null, managerId: { notIn: currentManagerIds } },
+          where: { executionId: execution.id, stepId: activeStepId, completedAt: null, managerId: { notIn: currentWorkflowManagerIds } },
           data: { completedAt: now }
         });
         await createWorkflowStepAssignments(tx, {
@@ -133,7 +134,7 @@ export async function POST(request: NextRequest) {
           actionType: "MANAGERS_SYNCED",
           actionDescription: `Responsáveis da etapa ${pendingTasks[0].step.name} atualizados antes do início das aprovações.`,
           beforeData: { managerIds: replacedManagerIds },
-          afterData: { managerIds: currentManagerIds, executionId: execution.id, stepId: activeStepId }
+          afterData: { managerIds: currentWorkflowManagerIds, executionId: execution.id, stepId: activeStepId }
         } });
         return true;
       });
@@ -157,7 +158,7 @@ export async function POST(request: NextRequest) {
 
     changed += 1;
     supplierResult.changed += 1;
-    const recipients = Array.from(new Set(invoice.fornecedor.managerSuppliers.map((link) => link.manager.email).filter(Boolean)));
+    const recipients = Array.from(new Set(invoice.fornecedor.managerSuppliers.filter((link) => link.manager.role === "GESTOR").map((link) => link.manager.email).filter(Boolean)));
 
     if (recipients.length === 0) {
       await prisma.$transaction([
