@@ -159,7 +159,7 @@ export default function FornecedoresPage() {
 
   async function sincronizarGestoresPendentes() {
     const confirmed = window.confirm(
-      "A sincronização vai percorrer todos os fornecedores. Notas sem sincronização anterior serão notificadas se tiverem gestores vinculados; depois, só haverá novo e-mail quando a lista de gestores mudar. Deseja continuar?"
+      "A sincronização vai percorrer todos os fornecedores. Notas sem sincronização anterior serão notificadas se tiverem gestores vinculados; depois, só haverá novo e-mail quando a lista de gestores mudar. Em workflows por fornecedor sem nenhuma etapa concluída, os responsáveis pendentes também serão atualizados. Deseja continuar?"
     );
     if (!confirmed) return;
 
@@ -235,7 +235,7 @@ export default function FornecedoresPage() {
     {me.manager.role === "ADMIN" ? <>
       <section className="card mt-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Base de fornecedores</h2><p className="muted small">O vínculo em massa de responsáveis agora fica na tela de gestores.</p></div><div className="flex flex-wrap items-center gap-2"><span className="badge badge-slate">{isLoadingSuppliers ? "Carregando..." : `${pagination.total} fornecedor(es)`}</span><Link href="/gestores" className="btn-secondary">Gerenciar gestores</Link><button type="button" className="btn-secondary" onClick={sincronizarGestoresPendentes} disabled={isSyncingManagers} aria-describedby="supplier-manager-sync-help">{isSyncingManagers ? "Sincronizando..." : "Sincronizar notas pendentes"}</button><button type="button" className="btn-primary" onClick={() => setShowCreateForm((v) => !v)}>{showCreateForm ? "Cancelar" : "Adicionar fornecedor"}</button></div></div>
-        <p id="supplier-manager-sync-help" className="text-xs text-slate-500">Percorre todos os fornecedores e só notifica notas sem sincronização ou com mudança nos gestores vinculados.</p>
+        <p id="supplier-manager-sync-help" className="text-xs text-slate-500">Percorre todos os fornecedores, notifica notas sem sincronização ou com mudança nos gestores e atualiza etapas de workflow por fornecedor que ainda não tiveram conclusão.</p>
         {isSyncingManagers && syncProgress && <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700" role="status" aria-live="polite">Sincronizando o lote {syncProgress.batch} · {syncProgress.notesChecked} nota(s) avaliadas</div>}
         {syncError && <p className="message" role="alert">{syncError} Você pode executar a sincronização novamente; notas já sincronizadas serão ignoradas.</p>}
         {syncSummary && <section className="rounded border border-slate-200 bg-slate-50 p-4" aria-labelledby="supplier-sync-summary-title" role="status">
