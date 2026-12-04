@@ -104,6 +104,8 @@ export async function POST(request: NextRequest) {
       const now = new Date();
       const activeStepId = pendingTasks[0].stepId;
       const newAssignees = invoice.fornecedor.managerSuppliers.map(({ manager }) => manager);
+      const currentAssigneeIds = new Set(currentTaskManagerIds);
+      const addedAssignees = newAssignees.filter((assignee) => !currentAssigneeIds.has(assignee.id));
       const replacedManagerIds = currentTaskManagerIds;
       const reassigned = await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${invoice.id} FOR UPDATE`;
@@ -113,14 +115,14 @@ export async function POST(request: NextRequest) {
         });
         if (!changedExecution.count) return false;
         await tx.invoiceWorkflowTask.updateMany({
-          where: { executionId: execution.id, stepId: activeStepId, completedAt: null },
+          where: { executionId: execution.id, stepId: activeStepId, completedAt: null, managerId: { notIn: currentManagerIds } },
           data: { completedAt: now }
         });
         await createWorkflowStepAssignments(tx, {
           executionId: execution.id,
           invoiceId: invoice.id,
           stepId: activeStepId,
-          assignees: newAssignees
+          assignees: addedAssignees
         });
         await tx.invoice.update({ where: { id: invoice.id }, data: { gestoresSincronizadosIds: currentManagerIds } });
         await tx.noteAuditLog.create({ data: {
