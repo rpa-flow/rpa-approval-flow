@@ -4,7 +4,8 @@ import { getSessionManager } from "@/lib/auth";
 import { invoicesAvailableForApproval, legacyInvoiceTypes } from "@/lib/invoice-admin-review-access";
 import { sendApprovalRequestEmail } from "@/lib/email";
 import { prisma } from "@/lib/prisma";
-import { createWorkflowStepAssignments } from "@/lib/workflow/assignees";
+import { createWorkflowStepAssignments, resolveStepAssignees } from "@/lib/workflow/assignees";
+import { processWorkflowNotifications } from "@/lib/workflow/notifications";
 
 const inputSchema = z.object({ cursor: z.string().min(1).optional() }).strict();
 const BATCH_SIZE = 10;
@@ -32,7 +33,7 @@ export async function POST(request: NextRequest) {
     where: {
       AND: [
         invoicesAvailableForApproval(),
-        { OR: [legacyInvoiceTypes, { workflowExecution: { is: { status: "ACTIVE" } } }] },
+        { OR: [legacyInvoiceTypes, { workflowExecution: { is: { status: { in: ["ACTIVE", "BLOCKED"] } } } }] },
         { status: "AGUARDANDO_APROVACAO", processada: false, statusProcessamento: "PENDENTE" },
         ...(parsed.data.cursor ? [{ id: { gt: parsed.data.cursor } }] : [])
       ]
@@ -50,7 +51,8 @@ export async function POST(request: NextRequest) {
           id: true,
           revision: true,
           status: true,
-          tasks: { select: { id: true, stepId: true, managerId: true, managerName: true, managerEmail: true, completedAt: true, step: { select: { name: true, responsibilityMode: true, position: true } } } }
+          tasks: { select: { id: true, stepId: true, managerId: true, managerName: true, managerEmail: true, completedAt: true, step: { select: { name: true, responsibilityMode: true, position: true } } } },
+          version: { select: { steps: { orderBy: { position: "asc" }, take: 1, select: { id: true, name: true, responsibilityMode: true, responsibleManagers: { select: { manager: { select: { id: true, nome: true, email: true, ativo: true, role: true } } } } } } } }
         }
       },
       fornecedor: {
@@ -94,12 +96,65 @@ export async function POST(request: NextRequest) {
     const previousManagerIds = [...invoice.gestoresSincronizadosIds].sort();
     const execution = invoice.workflowExecution;
     const pendingTasks = execution?.tasks.filter((task) => !task.completedAt) ?? [];
+
+    if (execution?.status === "BLOCKED" && execution.tasks.length === 0) {
+      const firstStep = execution.version.steps[0];
+      const assignees = firstStep
+        ? await prisma.$transaction(async (tx) => {
+            await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${invoice.id} FOR UPDATE`;
+            const currentExecution = await tx.invoiceWorkflow.findUnique({
+              where: { id: execution.id },
+              include: { tasks: true }
+            });
+            if (!currentExecution || currentExecution.status !== "BLOCKED" || currentExecution.tasks.length > 0) return "changed" as const;
+            const currentAssignees = await resolveStepAssignees(tx, firstStep, invoice.fornecedor!.id);
+            if (!currentAssignees.length) return "no-assignees" as const;
+            const resumed = await tx.invoiceWorkflow.updateMany({
+              where: { id: currentExecution.id, status: "BLOCKED", revision: currentExecution.revision },
+              data: { status: "ACTIVE", revision: { increment: 1 } }
+            });
+            if (!resumed.count) return "changed" as const;
+            await createWorkflowStepAssignments(tx, {
+              executionId: currentExecution.id,
+              invoiceId: invoice.id,
+              stepId: firstStep.id,
+              assignees: currentAssignees
+            });
+            await tx.invoice.update({ where: { id: invoice.id }, data: { gestoresSincronizadosIds: currentManagerIds } });
+            await tx.noteAuditLog.create({ data: {
+              invoiceId: invoice.id,
+              actorId: manager.id,
+              actorName: manager.nome,
+              actorEmail: manager.email,
+              actionType: "WORKFLOW_RESUMED",
+              actionDescription: "Workflow bloqueado retomado durante a sincronização de gestores.",
+              afterData: { executionId: currentExecution.id, stepId: firstStep.id, managerIds: currentAssignees.map((assignee) => assignee.id) }
+            } });
+            return "resumed" as const;
+          })
+        : "no-assignees";
+
+      if (assignees === "resumed") {
+        try { await processWorkflowNotifications(); } catch { /* O aviso permanece pendente para processamento posterior. */ }
+        changed += 1;
+        supplierResult.changed += 1;
+        supplierResults.set(invoice.fornecedor.id, supplierResult);
+        continue;
+      }
+      if (assignees === "changed") {
+        unchanged += 1;
+        supplierResult.unchanged += 1;
+        supplierResults.set(invoice.fornecedor.id, supplierResult);
+        continue;
+      }
+    }
+
     const untouchedSupplierStep = execution?.status === "ACTIVE"
       && execution.tasks.length > 0
       && execution.tasks.every((task) => !task.completedAt && task.stepId === pendingTasks[0]?.stepId)
       && pendingTasks[0]?.step.responsibilityMode === "SUPPLIER_MANAGERS";
     const currentTaskManagerIds = pendingTasks.map((task) => task.managerId).sort();
-    const workflowAssignmentsDiffer = Boolean(untouchedSupplierStep && currentManagerIds.length > 0 && !sameIds(currentTaskManagerIds, currentWorkflowManagerIds));
+    const workflowAssignmentsDiffer = Boolean(untouchedSupplierStep && currentWorkflowManagerIds.length > 0 && !sameIds(currentTaskManagerIds, currentWorkflowManagerIds));
 
     if (workflowAssignmentsDiffer && execution) {
       const now = new Date();
