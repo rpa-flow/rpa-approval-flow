@@ -26,8 +26,7 @@ export async function processWorkflowNotifications(limit = 20) {
     let error: string | null = null;
     try {
       const invoice = notification.task.execution.invoice;
-      if (!invoice.fornecedor) throw new Error("Fornecedor pendente.");
-      const result = await sendApprovalRequestEmail({ invoiceId: invoice.id, invoiceNumber: invoice.numeroNota, codigoIdentificador: invoice.codigoIdentificador, supplierName: invoice.fornecedor.nome, recipients: [notification.recipient], extraMessage: `Etapa: ${notification.task.step.name}. Consulte a situação atual da nota ao acessar o sistema.` });
+      const result = await sendApprovalRequestEmail({ invoiceId: invoice.id, invoiceNumber: invoice.numeroNota, codigoIdentificador: invoice.codigoIdentificador, supplierName: invoice.fornecedor?.nome ?? "Fornecedor não informado", recipients: [notification.recipient], extraMessage: `Etapa: ${notification.task.step.name}. Consulte a situação atual da nota ao acessar o sistema.` });
       status = result.simulated ? "SIMULATED" : "ACCEPTED";
     } catch {
       error = "Falha ao enviar; confirme o resultado antes de reenviar.";
@@ -40,3 +39,4 @@ export async function processWorkflowNotifications(limit = 20) {
   }
   return { results, expired: expired.length };
 }
+
