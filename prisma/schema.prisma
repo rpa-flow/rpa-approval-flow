@@ -193,6 +193,44 @@ model Manager {
   passwordResetTokens PasswordResetToken[]
   workflowSteps ApprovalWorkflowStepManager[]
   workflowTasks InvoiceWorkflowTask[]
+  approvalGroupMemberships ApprovalGroupMember[]
+}
+
+model ApprovalGroup {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  members   ApprovalGroupMember[]
+  allowedBy ApprovalWorkflowStepGroup[]
+  tasks     InvoiceWorkflowTask[]
+  audit     ApprovalGroupAudit[]
+
+  @@index([active, name])
+}
+
+model ApprovalGroupAudit {
+  id          String   @id @default(cuid())
+  groupId     String
+  actorId     String
+  actorName   String
+  action      String
+  beforeData  Json?
+  afterData   Json?
+  createdAt   DateTime @default(now())
+  group       ApprovalGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  @@index([groupId, createdAt])
+}
+
+model ApprovalGroupMember {
+  groupId   String
+  managerId String
+  createdAt DateTime @default(now())
+  group     ApprovalGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  manager   Manager @relation(fields: [managerId], references: [id], onDelete: Restrict)
+  @@id([groupId, managerId])
+  @@index([managerId])
 }
 
 model PasswordResetToken {
@@ -624,7 +662,17 @@ model ApprovalWorkflowStep {
   responsibleManagers   ApprovalWorkflowStepManager[]
   fields                ApprovalStepFieldPolicy[]
   tasks                 InvoiceWorkflowTask[]
+  allowedNextGroups     ApprovalWorkflowStepGroup[]
   @@unique([versionId, position])
+}
+
+model ApprovalWorkflowStepGroup {
+  stepId  String
+  groupId String
+  step    ApprovalWorkflowStep @relation(fields: [stepId], references: [id], onDelete: Restrict)
+  group   ApprovalGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  @@id([stepId, groupId])
+  @@index([groupId])
 }
 
 model ApprovalWorkflowStepManager {
@@ -673,14 +721,19 @@ model InvoiceWorkflowTask {
   managerId      String
   managerName    String
   managerEmail   String
+  assignmentGroupId String?
+  assignmentGroupName String?
   assignedAt     DateTime @default(now())
   completedAt    DateTime?
+  revokedAt      DateTime?
   execution      InvoiceWorkflow @relation(fields: [executionId], references: [id], onDelete: Restrict)
   step           ApprovalWorkflowStep @relation(fields: [stepId], references: [id], onDelete: Restrict)
   manager        Manager @relation(fields: [managerId], references: [id], onDelete: Restrict)
+  assignmentGroup ApprovalGroup? @relation(fields: [assignmentGroupId], references: [id], onDelete: Restrict)
   notifications  WorkflowNotification[]
   @@unique([executionId, stepId, managerId])
   @@index([managerId, completedAt])
+  @@index([assignmentGroupId, completedAt])
 }
 
 model WorkflowCommand {
@@ -734,4 +787,5 @@ model WorkflowNotificationAttempt {
   notification   WorkflowNotification @relation(fields: [notificationId], references: [id], onDelete: Restrict)
   @@index([notificationId, createdAt])
 }
+
 
