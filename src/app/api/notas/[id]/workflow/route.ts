@@ -54,7 +54,7 @@ export async function GET(_: Request, { params }: { params: { id: string } }) {
     tasks: execution.tasks.map((task) => ({ id: task.id, managerName: task.managerName, stepName: task.step.name, assignedAt: task.assignedAt, completedAt: task.completedAt })),
     currentStep: current ? { id: current.step.id, name: current.step.name, managerId: current.managerId, fields: current.step.fields, requiresPurchaseOrder: current.step.requiresPurchaseOrder, nextGroupSelection: current.step.allowedNextGroups.length ? { required: true, nextStepName: execution.version.steps.find((step) => step.position > current.step.position)?.name ?? "próxima etapa", options: groupOptions } : null } : null,
     canComplete: (!adminReview || adminReview.status === "LIBERADA") && execution.status === "ACTIVE" && manager.role !== "FORNECEDOR" && isAssigned,
-    canReject: (invoice.documentType === "NFE" || invoice.documentType === "CTE") && (!adminReview || adminReview.status === "LIBERADA") && execution.status === "ACTIVE" && manager.role !== "FORNECEDOR" && isAssigned,
+    canReject: invoice.status === "AGUARDANDO_APROVACAO" && (!adminReview || adminReview.status === "LIBERADA") && execution.status === "ACTIVE" && manager.role !== "FORNECEDOR" && isAssigned,
     canResume: manager.role === "ADMIN" && execution.status === "BLOCKED"
   });
 }

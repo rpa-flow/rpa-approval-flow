@@ -328,8 +328,7 @@ export default function NotaDetalhePage() {
   }
 
   async function recusarNota() {
-    if (!invoice) return;
-    if (isFiscal && !approvalInfo?.canReject) return;
+    if (!invoice || !canReject) return;
 
     const observation = rejectionObservation.trim();
     if (!observation) {
@@ -341,10 +340,10 @@ export default function NotaDetalhePage() {
     setMessage("");
 
     try {
-      const res = await fetch(`/api/notas/${invoice.id}${isFiscal ? "/workflow/reject" : ""}`, {
-        method: isFiscal ? "POST" : "PATCH",
+      const res = await fetch(`/api/notas/${invoice.id}${canRejectWorkflow ? "/workflow/reject" : ""}`, {
+        method: canRejectWorkflow ? "POST" : "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(isFiscal ? { executionId: approvalInfo?.execution.id, revision: approvalInfo?.execution.revision, reason: observation } : {
+        body: JSON.stringify(canRejectWorkflow ? { executionId: approvalInfo?.execution.id, revision: approvalInfo?.execution.revision, reason: observation } : {
           status: "RECUSADO",
           reason: observation,
           observacaoValidacao: observation
@@ -661,7 +660,8 @@ export default function NotaDetalhePage() {
   }
   const canApprove = Boolean(!isFiscal && !hasOpenApproval && invoice && me?.manager.role !== "FORNECEDOR" && ["AGUARDANDO_APROVACAO", "RECUSADO", "DADOS_INCONSISTENTES"].includes(invoice.status));
   const canApproveWorkflow = Boolean(approvalInfo?.execution.status === "ACTIVE" && approvalInfo.canComplete && me?.manager.role !== "FORNECEDOR");
-  const canReject = isFiscal ? Boolean(approvalInfo?.canReject) : Boolean(!hasOpenApproval && invoice && me?.manager.role !== "FORNECEDOR" && ["AGUARDANDO_APROVACAO", "DADOS_INCONSISTENTES"].includes(invoice.status));
+  const canRejectWorkflow = approvalInfo?.execution.status === "ACTIVE" && approvalInfo.canReject === true;
+  const canReject = canRejectWorkflow || Boolean(!isFiscal && !hasOpenApproval && invoice && me?.manager.role !== "FORNECEDOR" && ["AGUARDANDO_APROVACAO", "DADOS_INCONSISTENTES"].includes(invoice.status));
   const canChangeApprovedStatus = Boolean(!isFiscal && invoice && me?.manager.role !== "FORNECEDOR" && invoice.status === "APROVADO");
   const canReviewFiscal = Boolean(me?.manager.role === "ADMIN" && invoice?.fiscalDocument);
   const canReopen = Boolean(canReviewFiscal && invoice?.status === "RECUSADO" && (isFiscal || (invoice.statusProcessamento !== "PROCESSANDO" && !invoice.dataLancamentoDelphi)));

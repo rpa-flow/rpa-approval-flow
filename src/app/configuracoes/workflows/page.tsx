@@ -154,7 +154,7 @@ function WorkflowTypeSettings({ documentType, onTypeChange }: { documentType: Do
     if (!form.memberIds.length) { showFeedback("Selecione ao menos um membro.", "error"); return; }
     setSaving(true); clearFeedback();
     try {
-      const response = await fetch(groupId ? `/api/workflow-groups/${groupId}` : "/api/workflow-groups", { method: groupId ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
+      const response = await fetch(groupId ? `/api/workflow-groups/${groupId}` : "/api/workflow-groups", { method: groupId ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: form.name, memberIds: form.memberIds, ...(groupId ? { active: form.active } : {}) }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Não foi possível salvar o grupo.");
       setNewGroupName(""); setNewGroupMemberIds([]); setEditingGroup(null);
