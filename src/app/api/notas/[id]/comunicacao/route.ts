@@ -1,3 +1,4 @@
+import { canAccessPostings } from "@/lib/posting-access";
 import { NextRequest, NextResponse } from "next/server";
 import { InvoiceStatus } from "@prisma/client";
 import { createInvoiceAuditLog } from "@/lib/audit";
@@ -22,6 +23,10 @@ export async function POST(request: NextRequest, { params }: Params) {
 
   const formData = await request.formData();
   const newStatus = String(formData.get("status") ?? "") as InvoiceStatus;
+  const postingVersion = formData.get("postingVersion");
+  if (postingVersion !== null && !canAccessPostings(manager)) {
+    return NextResponse.json({ error: "Acesso restrito ao SA." }, { status: 403 });
+  }
   const reason = String(formData.get("reason") ?? "").trim();
   const message = String(formData.get("message") ?? "").trim();
   const recipients = Array.from(new Set(String(formData.get("recipients") ?? "").split(/[;,\n]/).map((email) => email.trim().toLowerCase()).filter(Boolean)));
@@ -31,6 +36,11 @@ export async function POST(request: NextRequest, { params }: Params) {
   if (!Object.values(InvoiceStatus).includes(newStatus)) return NextResponse.json({ error: "Selecione um status válido." }, { status: 400 });
   const existing = await prisma.invoice.findUnique({ where: { id: params.id }, include: { fornecedor: true, adminReview: true, workflowExecution: { select: { status: true } } } });
   if (!existing) return NextResponse.json({ error: "Nota não encontrada." }, { status: 404 });
+  if (postingVersion !== null && (existing.status !== "APROVADO" ||
+    existing.dataAtualizacao.toISOString() !== postingVersion ||
+    !["PROCESSADO", "DADOS_INCONSISTENTES"].includes(newStatus))) {
+    return NextResponse.json({ error: "A nota mudou. Atualize a lista antes de continuar." }, { status: 409 });
+  }
   if (existing.documentType && existing.documentType !== "NFSE") return NextResponse.json({ error: "Use o workflow específico do documento." }, { status: 409 });
   if (!existing.fornecedor) return NextResponse.json({ error: "Resolva o fornecedor antes de alterar o status." }, { status: 409 });
   if (existing.adminReview && existing.adminReview.status !== "LIBERADA") {

@@ -9,6 +9,7 @@ type HeaderLink = { href: string; label: string; icon: ComponentType<{ size?: nu
 
 const DEFAULT_HEADER_LINKS: HeaderLink[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/lancamentos", label: "Lançamentos", icon: FileText },
   { href: "/relatorios", label: "Relatórios", icon: BarChart3 },
   { href: "/notas", label: "Lançar nota", icon: FileText },
   { href: "/fornecedores", label: "Fornecedores", icon: Truck },
@@ -29,6 +30,7 @@ type MainHeaderProps = {
 
 export function MainHeader(_: MainHeaderProps) {
   const [role, setRole] = useState<ManagerRole | null>(null);
+  const [isSa, setIsSa] = useState(false);
   const [acessoRelatorios, setAcessoRelatorios] = useState(false);
   const router = useRouter();
 
@@ -42,6 +44,7 @@ export function MainHeader(_: MainHeaderProps) {
         const data = await res.json();
         if (isMounted) {
           setRole(data.manager.role as ManagerRole);
+          setIsSa(data.manager.role === "ADMIN" && data.manager.acessoLancamentos === true);
           setAcessoRelatorios(Boolean(data.manager.acessoRelatorios));
         }
       } catch {
@@ -60,6 +63,9 @@ export function MainHeader(_: MainHeaderProps) {
       ...link,
       children: link.children?.filter((child) => !child.adminOnly || role === "ADMIN")
     })).filter((link) => {
+      if (["/lancamentos", "/empresas", "/notas/revisoes", "/configuracoes"].includes(link.href)) {
+        return isSa;
+      }
       if (link.href === "/relatorios") {
         return role === "ADMIN" || acessoRelatorios;
       }
@@ -68,15 +74,13 @@ export function MainHeader(_: MainHeaderProps) {
         return role === "ADMIN" || role === "FORNECEDOR";
       }
 
-      if (link.href === "/gestores" || link.href === "/categorias-fornecedores" || link.href === "/empresas") {
+      if (link.href === "/gestores" || link.href === "/categorias-fornecedores") {
         return role === "ADMIN";
       }
 
-      if (link.href === "/notas/revisoes") return role === "ADMIN";
-
       return true;
     });
-  }, [acessoRelatorios, role]);
+  }, [isSa, acessoRelatorios, role]);
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
