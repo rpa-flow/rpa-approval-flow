@@ -19,9 +19,10 @@ type Posting = {
   version: string;
   completed: boolean;
   restricted: boolean;
+  tomadorCnpj: string | null;
   cells: (string | null)[];
 };
-const columns = ["CNPJ tomador", "Pagamento", "Cód. fornecedor", "Nota", "Série", "Emissão",
+const columns = ["Empresa tomadora", "Pagamento", "Cód. fornecedor", "Nota", "Série", "Emissão",
   "Valor líquido", "Valor serviço", "CNPJ prestador", "Município de incidência", "Retenções", "OC contrato", "Ordem de compra", "ID"];
 
 export function PostingTable({ rows }: { rows: Posting[] }) {
@@ -93,13 +94,15 @@ export function PostingTable({ rows }: { rows: Posting[] }) {
   }
 
   const query = search.trim().toLowerCase();
-  const filtered = query ? rows.filter(row => row.cells.some(cell => cell?.toLowerCase().includes(query))) : rows;
+  const filtered = query ? rows.filter(row =>
+    row.tomadorCnpj?.includes(query) || row.cells.some(cell => cell?.toLowerCase().includes(query))
+  ) : rows;
   const feedback = message && <p role={type === "error" ? "alert" : "status"}
     className={type === "error" ? "message feedback-error" : "message"}>{message}</p>;
 
   return <section className="card mt-4 min-w-0 space-y-4">
     <div className="flex flex-wrap items-center gap-3">
-      <input type="search" aria-label="Buscar nas notas exibidas" placeholder="Buscar nota, CNPJ, fornecedor, município ou OC"
+      <input type="search" aria-label="Buscar nas notas exibidas" placeholder="Buscar empresa, nota, CNPJ, fornecedor, município ou OC"
         className="approval-field-control min-w-0 flex-1 sm:min-w-72" value={search} onChange={e => setSearch(e.target.value)} />
       <span className="section-description">{filtered.length} de {rows.length} notas · limite de 1.000</span>
       <button className="btn-secondary" disabled={pending} onClick={refresh}>{pending ? "Atualizando…" : "Atualizar"}</button>
