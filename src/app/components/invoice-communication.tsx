@@ -15,7 +15,7 @@ const STATUS_OPTIONS: Array<{ value: InvoiceStatus; label: string }> = [
 export type PostingAction = "PROCESSADO" | "DADOS_INCONSISTENTES";
 
 export function InvoiceCommunication({ invoice, isCompletedWorkflow, action, setMessage, setMessageType, loadData, onBusy }: {
-  invoice: { id: string; status: InvoiceStatus; codigoDelphi?: string | null; version?: string };
+  invoice: { id: string; status: InvoiceStatus; codigoDelphi?: string | null; version?: string; lastApprover?: EmailManager | null };
   isCompletedWorkflow: boolean;
   action?: PostingAction;
   setMessage: (message: string) => void;
@@ -27,7 +27,9 @@ export function InvoiceCommunication({ invoice, isCompletedWorkflow, action, set
   const [communication, setCommunication] = useState({ status: initialStatus, reason: "", message: "" });
   const [codigoDelphiProcessing, setCodigoDelphiProcessing] = useState(invoice.codigoDelphi ?? "");
   const [emailManagers, setEmailManagers] = useState<EmailManager[]>([]);
-  const [selectedRecipients, setSelectedRecipients] = useState<EmailManager[]>([]);
+  const [selectedRecipients, setSelectedRecipients] = useState<EmailManager[]>(() =>
+    action === "DADOS_INCONSISTENTES" && invoice.lastApprover?.email.trim() ? [invoice.lastApprover] : []
+  );
   const [recipientDraft, setRecipientDraft] = useState("");
   const [isRecipientPickerOpen, setIsRecipientPickerOpen] = useState(false);
   const [communicationImage, setCommunicationImage] = useState<File | null>(null);

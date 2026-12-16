@@ -9,6 +9,7 @@ import { PostingTable } from "./posting-table";
 export const dynamic = "force-dynamic";
 
 type Row = {
+  lastApprover: { id: string; nome: string; email: string } | null;
   id: string;
   dataPagamento: Date | null;
   dataEmissao: Date | null;
@@ -18,8 +19,10 @@ type Row = {
   codigoExterno: string | null;
   serie: string | null;
   numeroNota: string;
+  valorTotalRetido: string | null;
   valorLiquido: string | null;
   valorServico: string | null;
+  municipioIncidencia: string | null;
   prestadorCnpj: string | null;
   ocContrato: string | null;
   ordemCompra: string | null;
@@ -39,11 +42,23 @@ export default async function PostingsPage() {
   if (!canAccessPostings(manager)) notFound();
 
   const rows = await prisma.$queryRaw<Row[]>`
-    SELECT s.id AS "supplierId", s.nome AS "supplierName", s.cnpj AS "supplierCnpj",
+    SELECT (
+      SELECT json_build_object('id', m.id, 'nome', m.nome, 'email', m.email)
+      FROM public."Manager" m
+      WHERE m.ativo AND m.role IN ('ADMIN', 'GESTOR') AND m.id = (
+        SELECT h."actorId"
+        FROM public."NoteStatusHistory" h
+        WHERE h."invoiceId" = i.id AND h."newStatus" = 'APROVADO'
+          AND h."previousStatus" IS DISTINCT FROM 'APROVADO'
+        ORDER BY h."createdAt" DESC, h.id DESC
+        LIMIT 1
+      )
+    ) AS "lastApprover",
+      s.id AS "supplierId", s.nome AS "supplierName", s.cnpj AS "supplierCnpj",
       i.id, i."dataPagamento", i."dataEmissao", s."codigoExterno",
       substring(i."xmlOriginal"::text FROM '<serie>([^<]+)</serie>') AS serie,
-      i."numeroNota", i."valorLiquido"::text, i."valorServico"::text,
-      i."prestadorCnpj", i."ocContrato", i."ordemCompra", i."tomadorCnpj",
+      i."numeroNota", i."valorTotalRetido"::text, i."valorLiquido"::text, i."valorServico"::text,
+      i."prestadorCnpj", i."municipioIncidencia", i."ocContrato", i."ordemCompra", i."tomadorCnpj",
       i."codigoDelphi", i."dataAtualizacao", i."documentType"::text, w.status::text AS workflow
     FROM public."Invoice" i
     JOIN public."Supplier" s ON i."fornecedorId" = s.id
@@ -57,6 +72,7 @@ export default async function PostingsPage() {
     <MainHeader title="Lançamentos" subtitle="Notas aprovadas por tomador, pagamento e fornecedor" />
     <PostingTable rows={rows.map(row => ({
       id: row.id, numeroNota: row.numeroNota, codigoDelphi: row.codigoDelphi,
+      lastApprover: row.lastApprover,
       supplier: { id: row.supplierId, name: row.supplierName, cnpj: row.supplierCnpj, code: row.codigoExterno },
       version: row.dataAtualizacao.toISOString(),
       completed: row.workflow === "COMPLETED",
@@ -67,7 +83,9 @@ export default async function PostingsPage() {
         row.numeroNota, row.serie, row.dataEmissao && date.format(row.dataEmissao),
         row.valorLiquido === null ? null : money.format(Number(row.valorLiquido)),
         row.valorServico === null ? null : money.format(Number(row.valorServico)),
-        row.prestadorCnpj, row.ocContrato, row.ordemCompra, row.id
+        row.prestadorCnpj, row.municipioIncidencia,
+        row.valorTotalRetido === null ? null : money.format(Number(row.valorTotalRetido)),
+        row.ocContrato, row.ordemCompra, row.id
       ]
     }))} />
   </AppLayout>;
