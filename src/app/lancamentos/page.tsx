@@ -9,6 +9,7 @@ import { PostingTable } from "./posting-table";
 export const dynamic = "force-dynamic";
 
 type Row = {
+  lastApprover: { id: string; nome: string; email: string } | null;
   id: string;
   dataPagamento: Date | null;
   dataEmissao: Date | null;
@@ -41,7 +42,19 @@ export default async function PostingsPage() {
   if (!canAccessPostings(manager)) notFound();
 
   const rows = await prisma.$queryRaw<Row[]>`
-    SELECT s.id AS "supplierId", s.nome AS "supplierName", s.cnpj AS "supplierCnpj",
+    SELECT (
+      SELECT json_build_object('id', m.id, 'nome', m.nome, 'email', m.email)
+      FROM public."Manager" m
+      WHERE m.ativo AND m.role IN ('ADMIN', 'GESTOR') AND m.id = (
+        SELECT h."actorId"
+        FROM public."NoteStatusHistory" h
+        WHERE h."invoiceId" = i.id AND h."newStatus" = 'APROVADO'
+          AND h."previousStatus" IS DISTINCT FROM 'APROVADO'
+        ORDER BY h."createdAt" DESC, h.id DESC
+        LIMIT 1
+      )
+    ) AS "lastApprover",
+      s.id AS "supplierId", s.nome AS "supplierName", s.cnpj AS "supplierCnpj",
       i.id, i."dataPagamento", i."dataEmissao", s."codigoExterno",
       substring(i."xmlOriginal"::text FROM '<serie>([^<]+)</serie>') AS serie,
       i."numeroNota", i."valorTotalRetido"::text, i."valorLiquido"::text, i."valorServico"::text,
@@ -59,6 +72,7 @@ export default async function PostingsPage() {
     <MainHeader title="Lançamentos" subtitle="Notas aprovadas por tomador, pagamento e fornecedor" />
     <PostingTable rows={rows.map(row => ({
       id: row.id, numeroNota: row.numeroNota, codigoDelphi: row.codigoDelphi,
+      lastApprover: row.lastApprover,
       supplier: { id: row.supplierId, name: row.supplierName, cnpj: row.supplierCnpj, code: row.codigoExterno },
       version: row.dataAtualizacao.toISOString(),
       completed: row.workflow === "COMPLETED",

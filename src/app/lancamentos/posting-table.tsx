@@ -11,6 +11,7 @@ import type { RetentionDetails } from "@/lib/retention-details";
 
 type Action = PostingAction | "FORNECEDOR" | "RETENCOES";
 type Posting = {
+  lastApprover: { id: string; nome: string; email: string } | null;
   supplier: { id: string; name: string; cnpj: string | null; code: string | null };
   id: string;
   numeroNota: string;
