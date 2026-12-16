@@ -20,6 +20,7 @@ type Row = {
   numeroNota: string;
   valorLiquido: string | null;
   valorServico: string | null;
+  municipioIncidencia: string | null;
   prestadorCnpj: string | null;
   ocContrato: string | null;
   ordemCompra: string | null;
@@ -43,7 +44,7 @@ export default async function PostingsPage() {
       i.id, i."dataPagamento", i."dataEmissao", s."codigoExterno",
       substring(i."xmlOriginal"::text FROM '<serie>([^<]+)</serie>') AS serie,
       i."numeroNota", i."valorLiquido"::text, i."valorServico"::text,
-      i."prestadorCnpj", i."ocContrato", i."ordemCompra", i."tomadorCnpj",
+      i."prestadorCnpj", i."municipioIncidencia", i."ocContrato", i."ordemCompra", i."tomadorCnpj",
       i."codigoDelphi", i."dataAtualizacao", i."documentType"::text, w.status::text AS workflow
     FROM public."Invoice" i
     JOIN public."Supplier" s ON i."fornecedorId" = s.id
@@ -67,7 +68,7 @@ export default async function PostingsPage() {
         row.numeroNota, row.serie, row.dataEmissao && date.format(row.dataEmissao),
         row.valorLiquido === null ? null : money.format(Number(row.valorLiquido)),
         row.valorServico === null ? null : money.format(Number(row.valorServico)),
-        row.prestadorCnpj, row.ocContrato, row.ordemCompra, row.id
+        row.prestadorCnpj, row.municipioIncidencia, row.ocContrato, row.ordemCompra, row.id
       ]
     }))} />
   </AppLayout>;

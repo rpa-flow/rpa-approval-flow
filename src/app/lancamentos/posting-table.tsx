@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
+import { MoreHorizontal } from "lucide-react";
+import { DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { useRouter } from "next/navigation";
 import { InvoiceCommunication, type PostingAction } from "@/app/components/invoice-communication";
 
@@ -16,7 +18,7 @@ type Posting = {
   cells: (string | null)[];
 };
 const columns = ["CNPJ tomador", "Pagamento", "Cód. fornecedor", "Nota", "Série", "Emissão",
-  "Valor líquido", "Valor serviço", "CNPJ prestador", "OC contrato", "Ordem de compra", "ID"];
+  "Valor líquido", "Valor serviço", "CNPJ prestador", "Município de incidência", "OC contrato", "Ordem de compra", "ID"];
 
 export function PostingTable({ rows }: { rows: Posting[] }) {
   const router = useRouter();
@@ -27,12 +29,30 @@ export function PostingTable({ rows }: { rows: Posting[] }) {
   const [message, setMessage] = useState("");
   const [type, setType] = useState<"error" | "success">("success");
   const [search, setSearch] = useState("");
+  const [menu, setMenu] = useState<{ row: Posting; anchor: DOMRect } | null>(null);
+  const actions = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = actions.current;
+    if (!menu || !element) return;
+    element.showModal();
+    const { anchor } = menu;
+    const { offsetWidth: width, offsetHeight: height } = element;
+    const below = anchor.bottom + 4;
+    const top = below + height <= window.innerHeight - 8 ? below : anchor.top - height - 4;
+    element.style.top = Math.max(8, top) + "px";
+    element.style.left = Math.max(8, anchor.right - width) + "px";
+    const close = () => element.close();
+    window.addEventListener("resize", close);
+    return () => window.removeEventListener("resize", close);
+  }, [menu]);
+
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (selection) dialog.current?.showModal();
   }, [selection]);
 
   function open(row: Posting, action: Action) {
+    actions.current?.close();
     setMessage("");
     setCode(row.supplier.code ?? "");
     select({ row, action });
@@ -75,7 +95,7 @@ export function PostingTable({ rows }: { rows: Posting[] }) {
 
   return <section className="card mt-4 min-w-0 space-y-4">
     <div className="flex flex-wrap items-center gap-3">
-      <input type="search" aria-label="Buscar nas notas exibidas" placeholder="Buscar nota, CNPJ, fornecedor ou OC"
+      <input type="search" aria-label="Buscar nas notas exibidas" placeholder="Buscar nota, CNPJ, fornecedor, município ou OC"
         className="approval-field-control min-w-0 flex-1 sm:min-w-72" value={search} onChange={e => setSearch(e.target.value)} />
       <span className="section-description">{filtered.length} de {rows.length} notas · limite de 1.000</span>
       <button className="btn-secondary" disabled={pending} onClick={refresh}>{pending ? "Atualizando…" : "Atualizar"}</button>
@@ -85,25 +105,41 @@ export function PostingTable({ rows }: { rows: Posting[] }) {
       <div className="max-h-[70vh] overflow-auto rounded-lg border" tabIndex={0}>
         <table aria-label="Notas aprovadas" className="w-full whitespace-nowrap text-left text-sm tabular-nums">
           <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
-            <tr><th className="sticky left-0 bg-slate-100 p-3">Ações</th>
-              {columns.map(name => <th className="p-3" key={name}>{name}</th>)}</tr>
+            <tr>
+              {columns.map(name => <th className="p-3" key={name}>{name}</th>)}
+              <th className="sticky right-0 border-l bg-slate-100 px-3">Ações</th>
+            </tr>
           </thead>
-          <tbody>{filtered.map(row => <tr className="border-t hover:bg-blue-50" key={row.id}>
-            <td className="sticky left-0 border-r bg-white p-2">
-              {row.restricted ? <a className="text-brand underline" href={`/notas/${row.id}`}>Ver fluxo da nota</a> :
-                <div className="flex flex-col items-start gap-2 text-xs font-semibold">
-                  <button disabled={pending} className="text-blue-800 hover:underline" onClick={() => open(row, "PROCESSADO")}>Marcar processada</button>
-                  <button disabled={pending} className="text-orange-800 hover:underline" onClick={() => open(row, "DADOS_INCONSISTENTES")}>Dados inconsistentes</button>
-                </div>}
-              <button disabled={pending} className="mt-2 block text-xs font-semibold text-brand hover:underline"
-                onClick={() => open(row, "FORNECEDOR")}>Editar fornecedor</button>
-            </td>
+          <tbody>{filtered.map(row => <tr className="group border-t hover:bg-blue-50" key={row.id}>
             {row.cells.map((value, index) => <td key={columns[index]} className="p-3">
               {index === 3 ? <a className="font-semibold text-brand underline" href={`/notas/${row.id}`}>{value}</a> : value ?? "—"}
             </td>)}
+            <td className="sticky right-0 border-l bg-white px-2 text-center group-hover:bg-blue-50">
+              <button type="button" disabled={pending} title="Ações da nota" aria-label={`Ações da nota ${row.numeroNota}`}
+                aria-haspopup="dialog" aria-expanded={menu?.row.id === row.id}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-brand hover:bg-blue-100 focus-visible:ring-2 focus-visible:ring-brand"
+                onClick={event => setMenu({ row, anchor: event.currentTarget.getBoundingClientRect() })}>
+                <MoreHorizontal size={20} />
+              </button>
+            </td>
           </tr>)}</tbody>
         </table>
       </div>}
+    <dialog ref={actions} aria-label={`Ações da nota ${menu?.row.numeroNota ?? ""}`}
+      className="fixed inset-auto m-0 max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] rounded-md p-0 shadow-lg backdrop:bg-transparent"
+      onClick={event => { if (event.target === event.currentTarget) actions.current?.close(); }}
+      onClose={() => setMenu(null)}>
+      {menu && <DropdownMenuContent>
+        <p className="px-3 py-1 text-xs text-muted">Nota {menu.row.numeroNota}</p>
+        {menu.row.restricted ?
+          <a className="block px-3 py-2 text-sm font-semibold text-brand hover:underline" href={`/notas/${menu.row.id}`}>Ver fluxo da nota</a> :
+          <>
+            <DropdownMenuItem onClick={() => open(menu.row, "PROCESSADO")}>Marcar como processada</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => open(menu.row, "DADOS_INCONSISTENTES")}>Dados inconsistentes</DropdownMenuItem>
+          </>}
+        <DropdownMenuItem onClick={() => open(menu.row, "FORNECEDOR")}>Editar fornecedor</DropdownMenuItem>
+      </DropdownMenuContent>}
+    </dialog>
     <dialog ref={dialog} aria-labelledby="posting-title" onCancel={e => { if (busy) e.preventDefault(); }}
       onClose={() => select(null)} className="m-auto max-h-[90dvh] w-[95vw] max-w-xl space-y-4 overflow-y-auto rounded-xl p-5 backdrop:bg-slate-950/50">
       {selection && <>
