@@ -35,7 +35,7 @@ export function buildInvoiceWhere(manager: SessionManager, searchParams: URLSear
         ? { OR: [{ criadoPorId: manager.id, ...legacyInvoiceTypes }, { documentType: { in: ["NFE", "CTE"] }, ...linkedSupplier }] }
         : { OR: [
             linkedSupplier,
-            { workflowExecution: { is: { tasks: { some: { managerId: manager.id, completedAt: null } } } } },
+            { workflowExecution: { is: { tasks: { some: { managerId: manager.id, completedAt: null, revokedAt: null } } } } },
             { documentType: { in: globalTypes } },
             ...(globalTypes.includes("NFSE") ? [{ documentType: null }] : [])
           ] };
@@ -48,13 +48,25 @@ export function buildInvoiceWhere(manager: SessionManager, searchParams: URLSear
     filters.push({
       OR: [
         { workflowExecution: { isNot: { status: "ACTIVE" } } },
-        { workflowExecution: { is: { status: "ACTIVE", tasks: { some: { managerId: manager.id, completedAt: null } } } } }
+        { workflowExecution: { is: { status: "ACTIVE", tasks: { some: { managerId: manager.id, completedAt: null, revokedAt: null } } } } }
       ]
     });
   }
 
   if (searchParams.get("myApprovals") === "true") {
-    filters.push({ workflowExecution: { is: { status: "ACTIVE", tasks: { some: { managerId: manager.id, completedAt: null } } } } });
+    const pending: Prisma.InvoiceWhereInput[] = [
+      { workflowExecution: { is: { status: "ACTIVE", tasks: { some: { managerId: manager.id, completedAt: null, revokedAt: null } } } } }
+    ];
+    // Sem tarefa, a responsabilidade pela devolução segue o vínculo com o fornecedor.
+    if (manager.role !== "FORNECEDOR") {
+      pending.push({
+        status: InvoiceStatus.DADOS_INCONSISTENTES,
+        workflowExecution: null,
+        ...legacyInvoiceTypes,
+        ...linkedSupplier
+      });
+    }
+    filters.push({ OR: pending });
   }
 
   if (statusParam === "LANCADAS") {

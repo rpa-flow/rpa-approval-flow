@@ -45,3 +45,4 @@ export const ShieldCheck = (props: IconProps) => <Icon {...props}><path d="M12 2
 export const Sparkles = (props: IconProps) => <Icon {...props}><path d="m12 3-1.9 5.8L4 11l6.1 2.2L12 19l1.9-5.8L20 11l-6.1-2.2Z" /><path d="M5 3v4" /><path d="M3 5h4" /><path d="M19 17v4" /><path d="M17 19h4" /></Icon>;
 export const ChevronDown = (props: IconProps) => <Icon {...props}><path d="m6 9 6 6 6-6" /></Icon>;
 export const X = (props: IconProps) => <Icon {...props}><path d="M18 6 6 18" /><path d="m6 6 12 12" /></Icon>;
+export const Bell = (props: IconProps) => <Icon {...props}><path d="M18 9a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8ZM10 20a2.5 2.5 0 0 0 4 0" /></Icon>;

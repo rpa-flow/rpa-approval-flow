@@ -21,11 +21,12 @@ export async function GET(request: NextRequest) {
   const { page: requestedPage, pageSize } = getPaginationParams(request.nextUrl.searchParams);
   const globalAccess = manager.role === "GESTOR" ? await globalWorkflowTypes(manager.id) : [];
   const showMyApprovals = request.nextUrl.searchParams.get("myApprovals") === "true";
-  const where = buildInvoiceWhere(manager, request.nextUrl.searchParams, globalAccess);
   const allNotesParams = new URLSearchParams(request.nextUrl.searchParams);
   allNotesParams.delete("myApprovals");
   const allNotesWhere = buildInvoiceWhere(manager, allNotesParams, globalAccess);
-  const myApprovalsWhere: Prisma.InvoiceWhereInput = { workflowExecution: { is: { status: "ACTIVE", tasks: { some: { managerId: manager.id, completedAt: null } } } } };
+  const approvalParams = new URLSearchParams(allNotesParams);
+  approvalParams.set("myApprovals", "true");
+  const myApprovalsWhere = buildInvoiceWhere(manager, approvalParams, globalAccess);
   const supplierWhere: Prisma.SupplierWhereInput =
     manager.role === "ADMIN"
       ? {}
@@ -42,7 +43,7 @@ export async function GET(request: NextRequest) {
 
   const [allNotesTotal, myApprovalsTotal, supplierOptions, managerOptions] = await Promise.all([
     prisma.invoice.count({ where: allNotesWhere }),
-    prisma.invoice.count({ where: { AND: [allNotesWhere, myApprovalsWhere] } }),
+    prisma.invoice.count({ where: myApprovalsWhere }),
     prisma.supplier.findMany({
       where: supplierWhere,
       select: { id: true, nome: true },
@@ -59,18 +60,8 @@ export async function GET(request: NextRequest) {
   const total = showMyApprovals ? myApprovalsTotal : allNotesTotal;
   const pagination = getPaginationMetadata(total, requestedPage, pageSize);
   const activeTaskSelect = { managerId: true, managerName: true, assignedAt: true, step: { select: { name: true, fields: { select: { fieldKey: true, mode: true } } } } } as const;
-  const assignedTaskPages = showMyApprovals
-    ? await prisma.invoiceWorkflowTask.findMany({
-      where: { managerId: manager.id, completedAt: null, execution: { is: { status: "ACTIVE", invoice: { is: allNotesWhere } } } },
-      select: { execution: { select: { invoiceId: true } } },
-      orderBy: { assignedAt: "asc" },
-      skip: (pagination.page - 1) * pageSize,
-      take: pageSize
-    })
-    : null;
-  const assignedInvoiceIds = assignedTaskPages?.map((task) => task.execution.invoiceId) ?? [];
   const invoices = await prisma.invoice.findMany({
-    where: assignedTaskPages ? { id: { in: assignedInvoiceIds } } : where,
+    where: showMyApprovals ? myApprovalsWhere : allNotesWhere,
     select: {
       id: true,
       codigoIdentificador: true,
@@ -123,7 +114,7 @@ export async function GET(request: NextRequest) {
       aliquota: true,
       criadoPorId: true,
       adminReview: { select: { status: true, motivos: true, valorConfirmado: true } },
-      workflowExecution: { select: { id: true, revision: true, status: true, tasks: { where: { completedAt: null }, select: activeTaskSelect, orderBy: { assignedAt: "asc" } } } },
+      workflowExecution: { select: { id: true, revision: true, status: true, tasks: { where: { completedAt: null, revokedAt: null }, select: activeTaskSelect, orderBy: { assignedAt: "asc" } } } },
       fornecedor: {
         select: {
           id: true,
@@ -140,13 +131,13 @@ export async function GET(request: NextRequest) {
         }
       }
     },
-    ...(assignedTaskPages ? {} : { orderBy: [{ dataAtualizacao: "desc" as const }, { dataEmissao: "desc" as const }], skip: (pagination.page - 1) * pageSize, take: pageSize })
+    orderBy: showMyApprovals
+      ? [{ dataAtualizacao: "asc" }, { id: "asc" }]
+      : [{ dataAtualizacao: "desc" }, { dataEmissao: "desc" }],
+    skip: (pagination.page - 1) * pageSize,
+    take: pageSize
   });
 
-  if (assignedTaskPages) {
-    const order = new Map(assignedInvoiceIds.map((id, index) => [id, index]));
-    invoices.sort((left, right) => (order.get(left.id) ?? 0) - (order.get(right.id) ?? 0));
-  }
 
   const companyCnpjs = Array.from(new Set(invoices.map((invoice) => invoice.tomadorCnpj).filter((cnpj): cnpj is string => Boolean(cnpj))));
   const companies = companyCnpjs.length

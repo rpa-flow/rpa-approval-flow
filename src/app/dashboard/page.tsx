@@ -1,6 +1,7 @@
 "use client";
 
 import { InvoiceRejectionDialog } from "@/app/components/invoice-rejection-dialog";
+import { Bell } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { MainHeader } from "@/app/components/main-header";
@@ -644,6 +645,51 @@ export default function DashboardPage() {
   const hasInvalidDateRange = isInvalidDateRange(issueFrom, issueTo) || isInvalidDateRange(competenceFrom, competenceTo) || isInvalidDateRange(updatedFrom, updatedTo);
   const activeAdvancedFiltersCount = [fiscalStatus, reviewStatus, workflowStatus, issueFrom || issueTo, competenceFrom || competenceTo, updatedFrom || updatedTo].filter(Boolean).length;
 
+  const queueRef = useRef<HTMLButtonElement>(null);
+  const [seen, setSeen] = useState<string[]>([]);
+  const storageKey = me && me.manager.role !== "FORNECEDOR" ? "approval-seen:" + me.manager.id : null;
+  useEffect(() => {
+    if (!storageKey) return;
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+      if (Array.isArray(saved)) setSeen(saved.filter((key) => typeof key === "string").slice(0, 500));
+    } catch { /* A leitura local é opcional. */ }
+  }, [storageKey]);
+
+  const unseen = new Map<string, string>();
+  if (storageKey && myApprovalsOnly && !isLoadingNotes && !notesLoadError && !notesPermissionError) {
+    for (const invoice of invoices) {
+      const workflow = invoice.workflowExecution;
+      if (!workflow && invoice.status === "DADOS_INCONSISTENTES") {
+        const key = "returned:" + invoice.id + ":" + invoice.dataAtualizacao;
+        if (!seen.includes(key)) unseen.set(invoice.id, key);
+        continue;
+      }
+      if (workflow?.status !== "ACTIVE") continue;
+      const task = workflow.tasks.find((item) => item.managerId === me?.manager.id);
+      if (!task) continue;
+      const key = workflow.id + ":" + task.assignedAt;
+      if (!seen.includes(key)) unseen.set(invoice.id, key);
+    }
+  }
+
+  function markPageSeen() {
+    if (!storageKey) return;
+    const next = [...Array.from(unseen.values()), ...seen].slice(0, 500);
+    setSeen(next);
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* Mantém em memória. */ }
+  }
+
+  const filtered = activeFilters.length > 0 || Boolean(debouncedTakerFilter);
+  const showTotal = !filtered && !isLoadingNotes && !notesLoadError && !notesPermissionError;
+
+  function openApprovals() {
+    clearFilters();
+    setMyApprovalsOnly(true);
+    queueRef.current?.focus();
+    queueRef.current?.scrollIntoView({ block: "center" });
+  }
+
   function clearFilters() {
     setStatusFilter("TODOS");
     setDocumentType("");
@@ -653,6 +699,7 @@ export default function DashboardPage() {
     setSupplierFilter("TODOS");
     setResponsibleFilter("TODOS");
     setTakerFilter("");
+    setDebouncedTakerFilter("");
     setUpdatedFrom("");
     setUpdatedTo("");
     setIssueFrom("");
@@ -682,6 +729,15 @@ export default function DashboardPage() {
     <MainHeader title="Central operacional de notas fiscais" subtitle={me ? `${me.manager.nome} (${me.manager.email})` : undefined} />
 
     <PageHeader
+      actions={storageKey && (
+        <button type="button" className="btn-secondary inline-flex items-center gap-2 whitespace-nowrap"
+          title={filtered ? "Limpar filtros e abrir todas as minhas aprovações" : "Abrir minhas aprovações"}
+          onClick={openApprovals}>
+          <Bell size={18} aria-hidden="true" />
+          {filtered ? "Ver todas as pendências" : "Minhas pendências"}
+          {showTotal && <span className="rounded-full bg-brand px-2 py-0.5 text-xs font-bold text-white">{myApprovalsTotal}</span>}
+        </button>
+      )}
       eyebrow="Central operacional"
       title="Notas fiscais"
       description="Acompanhe pendências, consulte o histórico e conclua aprovações em uma única fila de trabalho."
@@ -696,14 +752,18 @@ export default function DashboardPage() {
             <button type="button" aria-pressed={!myApprovalsOnly} className={!myApprovalsOnly ? "btn-primary" : "btn-secondary"} onClick={() => { setMyApprovalsOnly(false); setPage(1); }}>
               Todas <span className={`ml-1 rounded-full px-2 py-0.5 text-xs ${!myApprovalsOnly ? "bg-white/20 text-white" : "bg-slate-100 text-slate-700"}`}>{allNotesTotal}</span>
             </button>
-            <button type="button" aria-pressed={myApprovalsOnly} className={myApprovalsOnly ? "btn-primary" : "btn-secondary"} onClick={() => { setMyApprovalsOnly(true); setPage(1); }}>
+            <button type="button" ref={queueRef} aria-pressed={myApprovalsOnly} className={myApprovalsOnly ? "btn-primary" : "btn-secondary"} onClick={() => { setMyApprovalsOnly(true); setPage(1); }}>
               Minhas aprovações <span className={`ml-1 rounded-full px-2 py-0.5 text-xs ${myApprovalsOnly ? "bg-white/20 text-white" : "bg-slate-100 text-slate-700"}`}>{myApprovalsTotal}</span>
             </button>
           </div>}
           <button type="button" className="btn-secondary whitespace-nowrap" onClick={() => void exportarNotas()} disabled={isExporting || hasInvalidDateRange} title={hasInvalidDateRange ? "Corrija os intervalos de data antes de exportar." : undefined}>{isExporting ? "Gerando XLSX..." : "Baixar XLSX"}</button>
           <span className="badge badge-slate">{isLoadingNotes ? "Carregando..." : `${pagination.total} nota(s)`}</span>
         </div>
-        {myApprovalsOnly && <p className="text-xs text-muted">As aprovações mais antigas aparecem primeiro.</p>}
+        {myApprovalsOnly && <p className="text-xs text-muted">Notas sem atualização há mais tempo aparecem primeiro.
+          {unseen.size > 0 && <button type="button" className="ml-2 font-semibold text-brand underline" onClick={markPageSeen}>
+            Marcar como vistas nesta página ({unseen.size})
+          </button>}
+        </p>}
       </div>
 
       <section className="space-y-3 rounded-md border border-border bg-surface-container-low p-3 sm:p-4" aria-labelledby="invoice-filters-heading">
@@ -829,7 +889,12 @@ export default function DashboardPage() {
                 : fiscal && !invoice.workflowExecution && invoice.status === "AGUARDANDO_APROVACAO" && invoice.adminReview?.status !== "PENDENTE" ? WORKFLOW_STATUS_LABEL.WAITING : null;
               return <Fragment key={invoice.id}>
               <tr className="focus-within:bg-surface-container-low">
-                <td className="px-2 py-2 text-left"><div className="font-semibold text-slate-900">{invoice.fornecedor?.nome ?? "Fornecedor pendente"}</div><div className="flex flex-wrap items-center gap-x-2"><span className="text-xs text-slate-600">{invoice.documentType ? DOCUMENT_TYPE_LABEL[invoice.documentType] : "NF"} {invoice.numeroNota}</span>{canExpand && <button type="button" className="text-xs font-semibold text-brand underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand" aria-expanded={expandedId === invoice.id} aria-controls={expandedId === invoice.id ? `invoice-summary-${invoice.id}` : undefined} onClick={() => setExpandedId(expandedId === invoice.id ? null : invoice.id)}>{expandedId === invoice.id ? "Ocultar resumo" : "Ver resumo"}</button>}</div>{waitingTime && <p className="mt-1 text-xs font-semibold text-amber-800" title={`Atribuída em ${new Date(currentTask!.assignedAt).toLocaleString("pt-BR")}`}>Aguardando há {waitingTime.replace(/^há /, "")}</p>}</td>
+                <td className="px-2 py-2 text-left"><div className="font-semibold text-slate-900">{unseen.has(invoice.id) && <span className="mr-2 rounded bg-brand px-1.5 py-0.5 text-xs text-white">Nova</span>}{invoice.fornecedor?.nome ?? "Fornecedor pendente"}</div><div className="flex flex-wrap items-center gap-x-2"><span className="text-xs text-slate-600">{invoice.documentType ? DOCUMENT_TYPE_LABEL[invoice.documentType] : "NF"} {invoice.numeroNota}</span>{canExpand && <button type="button" className="text-xs font-semibold text-brand underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand" aria-expanded={expandedId === invoice.id} aria-controls={expandedId === invoice.id ? `invoice-summary-${invoice.id}` : undefined} onClick={() => setExpandedId(expandedId === invoice.id ? null : invoice.id)}>{expandedId === invoice.id ? "Ocultar resumo" : "Ver resumo"}</button>}</div>{invoice.status === "DADOS_INCONSISTENTES" && (
+                  <p className="mt-1 rounded border-l-2 border-amber-500 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900">
+                    Nota devolvida por dados inconsistentes
+                    {invoice.observacaoValidacao?.trim() && <span className="block break-words font-normal">{invoice.observacaoValidacao}</span>}
+                  </p>
+                )}{waitingTime && <p className="mt-1 text-xs font-semibold text-amber-800" title={`Atribuída em ${new Date(currentTask!.assignedAt).toLocaleString("pt-BR")}`}>Aguardando há {waitingTime.replace(/^há /, "")}</p>}</td>
                 <td className="px-2 py-2 text-left text-slate-700"><div className="font-medium text-slate-800">{workflowFieldVisible(invoice, "tomadorNome") ? invoice.empresa?.nomeExibicao ?? "Empresa não cadastrada" : "—"}</div><div className="whitespace-nowrap text-xs text-slate-500">{workflowFieldVisible(invoice, "tomadorCnpj") ? formatCnpj(invoice.empresa?.cnpj ?? invoice.tomadorCnpj) : "—"}</div></td>
                 <td className="whitespace-nowrap px-2 py-2 text-right font-medium tabular-nums text-slate-800" title={fiscal ? "Valor de referência do XML" : "Valor para aprovação"}>{workflowFieldVisible(invoice, "valorParaAprovacao") ? formatFiscalDecimal(value, true) ?? "—" : "—"}</td>
                 <td className="px-1.5 py-2 text-center text-slate-700" style={{ minWidth: "5.75rem", whiteSpace: "nowrap", overflowWrap: "normal", wordBreak: "normal" }}><span style={{ whiteSpace: "nowrap", overflowWrap: "normal", wordBreak: "normal" }}>{workflowFieldVisible(invoice, "dataEmissao") && invoice.dataEmissao ? new Date(invoice.dataEmissao).toLocaleDateString("pt-BR") : "-"}</span></td>
