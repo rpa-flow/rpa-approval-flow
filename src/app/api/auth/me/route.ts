@@ -1,3 +1,4 @@
+import { canAccessPostings } from "@/lib/posting-access";
 import { NextResponse } from "next/server";
 import { getSessionManager } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -28,6 +29,7 @@ export async function GET() {
       nome: manager.nome,
       email: manager.email,
       role: manager.role,
+      acessoLancamentos: canAccessPostings(manager),
       acessoRelatorios: manager.acessoRelatorios,
       suppliers: suppliers.map((supplier) => ({
         supplierId: supplier.id,

@@ -1,0 +1,74 @@
+import { notFound, redirect } from "next/navigation";
+import { getSessionManager } from "@/lib/auth";
+import { canAccessPostings } from "@/lib/posting-access";
+import { prisma } from "@/lib/prisma";
+import { MainHeader } from "@/app/components/main-header";
+import { AppLayout } from "@/components/ui-kit";
+import { PostingTable } from "./posting-table";
+
+export const dynamic = "force-dynamic";
+
+type Row = {
+  id: string;
+  dataPagamento: Date | null;
+  dataEmissao: Date | null;
+  supplierId: string;
+  supplierName: string;
+  supplierCnpj: string | null;
+  codigoExterno: string | null;
+  serie: string | null;
+  numeroNota: string;
+  valorLiquido: string | null;
+  valorServico: string | null;
+  prestadorCnpj: string | null;
+  ocContrato: string | null;
+  ordemCompra: string | null;
+  tomadorCnpj: string | null;
+  codigoDelphi: string | null;
+  dataAtualizacao: Date;
+  documentType: string | null;
+  workflow: string | null;
+};
+
+const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const date = new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC" });
+
+export default async function PostingsPage() {
+  const manager = await getSessionManager();
+  if (!manager) redirect("/login?redirect=/lancamentos");
+  if (!canAccessPostings(manager)) notFound();
+
+  const rows = await prisma.$queryRaw<Row[]>`
+    SELECT s.id AS "supplierId", s.nome AS "supplierName", s.cnpj AS "supplierCnpj",
+      i.id, i."dataPagamento", i."dataEmissao", s."codigoExterno",
+      substring(i."xmlOriginal"::text FROM '<serie>([^<]+)</serie>') AS serie,
+      i."numeroNota", i."valorLiquido"::text, i."valorServico"::text,
+      i."prestadorCnpj", i."ocContrato", i."ordemCompra", i."tomadorCnpj",
+      i."codigoDelphi", i."dataAtualizacao", i."documentType"::text, w.status::text AS workflow
+    FROM public."Invoice" i
+    JOIN public."Supplier" s ON i."fornecedorId" = s.id
+    LEFT JOIN public."InvoiceWorkflow" w ON w."currentInvoiceId" = i.id
+    WHERE i.status = 'APROVADO'
+    ORDER BY i."tomadorCnpj", i."dataPagamento", s."codigoExterno", i.id
+    LIMIT 1000
+  `;
+
+  return <AppLayout>
+    <MainHeader title="Lançamentos" subtitle="Notas aprovadas por tomador, pagamento e fornecedor" />
+    <PostingTable rows={rows.map(row => ({
+      id: row.id, numeroNota: row.numeroNota, codigoDelphi: row.codigoDelphi,
+      supplier: { id: row.supplierId, name: row.supplierName, cnpj: row.supplierCnpj, code: row.codigoExterno },
+      version: row.dataAtualizacao.toISOString(),
+      completed: row.workflow === "COMPLETED",
+      restricted: Boolean((row.documentType && row.documentType !== "NFSE") ||
+        (row.workflow && row.workflow !== "COMPLETED")),
+      cells: [
+        row.tomadorCnpj, row.dataPagamento && date.format(row.dataPagamento), row.codigoExterno,
+        row.numeroNota, row.serie, row.dataEmissao && date.format(row.dataEmissao),
+        row.valorLiquido === null ? null : money.format(Number(row.valorLiquido)),
+        row.valorServico === null ? null : money.format(Number(row.valorServico)),
+        row.prestadorCnpj, row.ocContrato, row.ordemCompra, row.id
+      ]
+    }))} />
+  </AppLayout>;
+}
