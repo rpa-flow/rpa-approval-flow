@@ -22,8 +22,13 @@ export function RetentionBreakdown({ details }: { details?: RetentionDetails }) 
             <dd className="font-medium tabular-nums">{currency.format(Number(item.amount))}</dd>
           </div>)}
         </dl>
+        {details.socialSource === "description" && <p className="mt-2 text-xs text-muted">Contribuições separadas conforme a descrição do serviço. A soma confere com o valor agrupado no XML.</p>}
+        {details.socialSource === "grouped" && <p className="mt-2 text-xs text-muted">O XML agrupa essas contribuições. Não foi possível confirmar os valores individuais.</p>}
         {details.status === "partial" && <p className="mt-2 text-muted">Os valores identificados não fecham com o total retido. A composição completa não pôde ser confirmada.</p>}
       </> : <p>O detalhamento das retenções não está disponível para esta nota.</p>}
+      {details?.nonWithheldIss && <p className="mt-3 flex justify-between gap-2 border-t pt-2 text-muted">
+        <span>ISS destacado (não retido)</span><span>{currency.format(Number(details.nonWithheldIss))}</span>
+      </p>}
     </div>
   );
 }

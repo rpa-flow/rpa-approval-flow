@@ -1,9 +1,12 @@
 export type RetentionDetails = {
   items: Array<{ label: string; amount: string }>;
+  socialSource?: "description" | "grouped";
+  nonWithheldIss?: string;
   status: "complete" | "partial" | "unavailable";
 };
 
 type ParsedRetentionSource = {
+  descricaoServico?: string;
   valorIssqn?: string;
   extras: Record<string, string>;
   documentDetail: { layout: string };
@@ -16,13 +19,33 @@ function cents(value: string | null | undefined) {
   return Number.isSafeInteger(amount) ? amount : undefined;
 }
 
-// Only identify withholding fields already recognized by the national parser.
-// Other layouts/fields remain unavailable or partial instead of guessing a breakdown.
+// NFS-e nacional, NT 007: vRetCSLL contém o conjunto indicado por tpRetPisCofins.
+const socialGroups = new Map<string, string[]>([
+  ["3", ["PIS", "COFINS", "CSLL"]], ["4", ["PIS", "COFINS"]],
+  ["5", ["PIS"]], ["6", ["COFINS"]], ["7", ["COFINS", "CSLL"]],
+  ["8", ["CSLL"]], ["9", ["PIS", "CSLL"]]
+]);
+
+function describedAmounts(description: string, labels: string[], total: number) {
+  const amounts = new Map<string, number>();
+  const pattern = /\breten[cç][aã]o\s+(?:de\s+)?(PIS|COFINS|CSLL|CSSL)\s*[:=-]\s*(?:R\$\s*)?(?:[\d.,]+\s*[x×*]\s*[\d.,]+\s*%\s*=\s*(?:R\$\s*)?)?(\d+(?:\.\d{3})*,\d{2}|\d+\.\d{2})(?=\s*(?:[|;\r\n]|$))/gi;
+  for (const match of description.matchAll(pattern)) {
+    const label = match[1].toUpperCase().replace("CSSL", "CSLL");
+    const amount = cents(match[2].includes(",") ? match[2].replace(/\./g, "") : match[2]);
+    if (!amount || !labels.includes(label) || amounts.has(label)) return;
+    amounts.set(label, amount);
+  }
+  if (amounts.size === labels.length && Array.from(amounts.values()).reduce((a, b) => a + b, 0) === total) {
+    return amounts;
+  }
+}
+
 export function getRetentionDetails(
   parsed: ParsedRetentionSource | undefined,
   total: string | null | undefined
 ): RetentionDetails {
   const items: RetentionDetails["items"] = [];
+  const info: Pick<RetentionDetails, "socialSource" | "nonWithheldIss"> = {};
   let identifiedCents = 0;
   if (parsed?.documentDetail.layout === "NACIONAL") {
     const prefix = "NFSe.infNFSe.DPS.infDPS.valores.trib.tribFed.";
@@ -35,20 +58,42 @@ export function getRetentionDetails(
     const issFlag = fields["NFSe.infNFSe.DPS.infDPS.valores.trib.tribMun.tpRetISSQN"];
     if (issFlag === "2" || issFlag === "3") record("ISS", cents(parsed.valorIssqn));
 
+    const iss = cents(parsed.valorIssqn);
+    if (issFlag === "1" && iss) info.nonWithheldIss = (iss / 100).toFixed(2);
+
     const add = (label: string, field: string, fallback?: string) => {
       const primary = cents(fields[prefix + field]);
       record(label, primary ?? (fallback ? cents(fields[prefix + fallback]) : undefined));
     };
     add("IRRF", "vRetIRRF");
-    add("CSLL", "vRetCSLL");
     add("INSS", "vRetINSS");
     add("Contribuição previdenciária", "vRetCP");
-    const pisCofinsWithheld = fields[prefix + "piscofins.tpRetPisCofins"] === "1";
-    add("PIS", "vRetPIS", pisCofinsWithheld ? "piscofins.vPis" : undefined);
-    add("COFINS", "vRetCOFINS", pisCofinsWithheld ? "piscofins.vCofins" : undefined);
+    const flag = fields[prefix + "piscofins.tpRetPisCofins"];
+    const labels = socialGroups.get(flag);
+    const grouped = cents(fields[prefix + "vRetCSLL"]);
+    if (labels && grouped) {
+      if (labels.length === 1) {
+        record(labels[0], grouped);
+      } else {
+        const description = parsed.descricaoServico ?? fields["NFSe.infNFSe.DPS.infDPS.serv.cServ.xDescServ"] ?? "";
+        const amounts = describedAmounts(description, labels, grouped);
+        if (amounts) {
+          info.socialSource = "description";
+          for (const label of labels) record(label, amounts.get(label));
+        } else {
+          info.socialSource = "grouped";
+          record(labels.join(" + "), grouped);
+        }
+      }
+    } else {
+      add("CSLL", "vRetCSLL");
+      add("PIS", "vRetPIS", flag === "1" ? "piscofins.vPis" : undefined);
+      add("COFINS", "vRetCOFINS", flag === "1" ? "piscofins.vCofins" : undefined);
+    }
   }
   const totalCents = cents(total);
   return {
+    ...info,
     items,
     status: !items.length ? "unavailable" : totalCents === identifiedCents ? "complete" : "partial"
   };
