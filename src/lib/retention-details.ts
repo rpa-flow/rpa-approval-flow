@@ -4,6 +4,7 @@ export type RetentionDetails = {
 };
 
 type ParsedRetentionSource = {
+  valorIssqn?: string;
   extras: Record<string, string>;
   documentDetail: { layout: string };
 };
@@ -26,12 +27,17 @@ export function getRetentionDetails(
   if (parsed?.documentDetail.layout === "NACIONAL") {
     const prefix = "NFSe.infNFSe.DPS.infDPS.valores.trib.tribFed.";
     const fields = parsed.extras;
-    const add = (label: string, field: string, fallback?: string) => {
-      const primary = cents(fields[prefix + field]);
-      const amount = primary ?? (fallback ? cents(fields[prefix + fallback]) : undefined);
+    const record = (label: string, amount: number | undefined) => {
       if (amount === undefined || amount <= 0) return;
       items.push({ label, amount: (amount / 100).toFixed(2) });
       identifiedCents += amount;
+    };
+    const issFlag = fields["NFSe.infNFSe.DPS.infDPS.valores.trib.tribMun.tpRetISSQN"];
+    if (issFlag === "2" || issFlag === "3") record("ISS", cents(parsed.valorIssqn));
+
+    const add = (label: string, field: string, fallback?: string) => {
+      const primary = cents(fields[prefix + field]);
+      record(label, primary ?? (fallback ? cents(fields[prefix + fallback]) : undefined));
     };
     add("IRRF", "vRetIRRF");
     add("CSLL", "vRetCSLL");

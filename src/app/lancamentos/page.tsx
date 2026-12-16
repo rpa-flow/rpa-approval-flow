@@ -18,6 +18,7 @@ type Row = {
   codigoExterno: string | null;
   serie: string | null;
   numeroNota: string;
+  valorTotalRetido: string | null;
   valorLiquido: string | null;
   valorServico: string | null;
   municipioIncidencia: string | null;
@@ -43,7 +44,7 @@ export default async function PostingsPage() {
     SELECT s.id AS "supplierId", s.nome AS "supplierName", s.cnpj AS "supplierCnpj",
       i.id, i."dataPagamento", i."dataEmissao", s."codigoExterno",
       substring(i."xmlOriginal"::text FROM '<serie>([^<]+)</serie>') AS serie,
-      i."numeroNota", i."valorLiquido"::text, i."valorServico"::text,
+      i."numeroNota", i."valorTotalRetido"::text, i."valorLiquido"::text, i."valorServico"::text,
       i."prestadorCnpj", i."municipioIncidencia", i."ocContrato", i."ordemCompra", i."tomadorCnpj",
       i."codigoDelphi", i."dataAtualizacao", i."documentType"::text, w.status::text AS workflow
     FROM public."Invoice" i
@@ -68,7 +69,9 @@ export default async function PostingsPage() {
         row.numeroNota, row.serie, row.dataEmissao && date.format(row.dataEmissao),
         row.valorLiquido === null ? null : money.format(Number(row.valorLiquido)),
         row.valorServico === null ? null : money.format(Number(row.valorServico)),
-        row.prestadorCnpj, row.municipioIncidencia, row.ocContrato, row.ordemCompra, row.id
+        row.prestadorCnpj, row.municipioIncidencia,
+        row.valorTotalRetido === null ? null : money.format(Number(row.valorTotalRetido)),
+        row.ocContrato, row.ordemCompra, row.id
       ]
     }))} />
   </AppLayout>;

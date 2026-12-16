@@ -6,7 +6,10 @@ import { DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-
 import { useRouter } from "next/navigation";
 import { InvoiceCommunication, type PostingAction } from "@/app/components/invoice-communication";
 
-type Action = PostingAction | "FORNECEDOR";
+import { RetentionBreakdown } from "@/components/retention-hint";
+import type { RetentionDetails } from "@/lib/retention-details";
+
+type Action = PostingAction | "FORNECEDOR" | "RETENCOES";
 type Posting = {
   supplier: { id: string; name: string; cnpj: string | null; code: string | null };
   id: string;
@@ -18,7 +21,7 @@ type Posting = {
   cells: (string | null)[];
 };
 const columns = ["CNPJ tomador", "Pagamento", "Cód. fornecedor", "Nota", "Série", "Emissão",
-  "Valor líquido", "Valor serviço", "CNPJ prestador", "Município de incidência", "OC contrato", "Ordem de compra", "ID"];
+  "Valor líquido", "Valor serviço", "CNPJ prestador", "Município de incidência", "Retenções", "OC contrato", "Ordem de compra", "ID"];
 
 export function PostingTable({ rows }: { rows: Posting[] }) {
   const router = useRouter();
@@ -112,7 +115,12 @@ export function PostingTable({ rows }: { rows: Posting[] }) {
           </thead>
           <tbody>{filtered.map(row => <tr className="group border-t hover:bg-blue-50" key={row.id}>
             {row.cells.map((value, index) => <td key={columns[index]} className="p-3">
-              {index === 3 ? <a className="font-semibold text-brand underline" href={`/notas/${row.id}`}>{value}</a> : value ?? "—"}
+              {index === 3 ? <a className="font-semibold text-brand underline" href={`/notas/${row.id}`}>{value}</a> :
+                columns[index] === "Retenções" ?
+                  <button type="button" className="font-semibold text-brand underline underline-offset-4"
+                    aria-label={`Ver retenções da nota ${row.numeroNota} ${value ?? ""}`} disabled={pending}
+                    onClick={() => open(row, "RETENCOES")}>{value ?? "Ver retenções"}</button> :
+                  value ?? "—"}
             </td>)}
             <td className="sticky right-0 border-l bg-white px-2 text-center group-hover:bg-blue-50">
               <button type="button" disabled={pending} title="Ações da nota" aria-label={`Ações da nota ${row.numeroNota}`}
@@ -137,6 +145,7 @@ export function PostingTable({ rows }: { rows: Posting[] }) {
             <DropdownMenuItem onClick={() => open(menu.row, "PROCESSADO")}>Marcar como processada</DropdownMenuItem>
             <DropdownMenuItem onClick={() => open(menu.row, "DADOS_INCONSISTENTES")}>Dados inconsistentes</DropdownMenuItem>
           </>}
+        <DropdownMenuItem onClick={() => open(menu.row, "RETENCOES")}>Ver retenções</DropdownMenuItem>
         <DropdownMenuItem onClick={() => open(menu.row, "FORNECEDOR")}>Editar fornecedor</DropdownMenuItem>
       </DropdownMenuContent>}
     </dialog>
@@ -144,12 +153,13 @@ export function PostingTable({ rows }: { rows: Posting[] }) {
       onClose={() => select(null)} className="m-auto max-h-[90dvh] w-[95vw] max-w-xl space-y-4 overflow-y-auto rounded-xl p-5 backdrop:bg-slate-950/50">
       {selection && <>
         <div className="flex items-center justify-between gap-2">
-          <h2 id="posting-title" className="section-title">{selection.action === "FORNECEDOR" ? "Editar fornecedor" : selection.action === "PROCESSADO" ? "Marcar como processada" : "Dados inconsistentes"} · Nota {selection.row.numeroNota}</h2>
+          <h2 id="posting-title" className="section-title">{selection.action === "RETENCOES" ? "Retenções" : selection.action === "FORNECEDOR" ? "Editar fornecedor" : selection.action === "PROCESSADO" ? "Marcar como processada" : "Dados inconsistentes"} · Nota {selection.row.numeroNota}</h2>
           <button className="btn-secondary" disabled={busy} onClick={() => { setMessage(""); dialog.current?.close(); }}>Fechar</button>
         </div>
         <p className="section-description">Prestador {selection.row.cells[8]} · Líquido {selection.row.cells[6] ?? "—"}</p>
         {feedback}
-        {selection.action === "FORNECEDOR" ?
+        {selection.action === "RETENCOES" ? <InvoiceRetentions id={selection.row.id} /> :
+          selection.action === "FORNECEDOR" ?
           <form className="space-y-4" onSubmit={event => { event.preventDefault(); void saveSupplier(selection.row); }}>
             <div>
               <p className="font-semibold">{selection.row.supplier.name}</p>
@@ -171,4 +181,37 @@ export function PostingTable({ rows }: { rows: Posting[] }) {
       </>}
     </dialog>
   </section>;
+}
+
+const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+
+function InvoiceRetentions({ id }: { id: string }) {
+  const [data, setData] = useState<{ valorTotalRetido: string | null; retentionDetails: RetentionDetails } | null>(null);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const response = await fetch(`/api/notas/${encodeURIComponent(id)}`, { signal: controller.signal, cache: "no-store" });
+        if (!response.ok) throw new Error();
+        const { valorTotalRetido, retentionDetails } = await response.json();
+        if (!controller.signal.aborted) setData({ valorTotalRetido, retentionDetails });
+      } catch {
+        if (!controller.signal.aborted) setError(true);
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [id]);
+
+  if (error) return <p role="alert" className="message feedback-error">Não foi possível consultar as retenções. Feche e tente novamente.</p>;
+  if (!data) return <p role="status">Consultando retenções…</p>;
+  return <div className="space-y-3 text-sm">
+    <div className="flex justify-between gap-3 font-semibold">
+      <span>Total retido</span>
+      <span>{data.valorTotalRetido == null ? "Não informado" : currency.format(Number(data.valorTotalRetido))}</span>
+    </div>
+    <RetentionBreakdown details={data.retentionDetails} />
+  </div>;
 }

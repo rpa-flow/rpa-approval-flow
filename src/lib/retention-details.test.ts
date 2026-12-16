@@ -38,3 +38,15 @@ test("handles missing XML, unsupported layouts and invalid amounts", () => {
   assert.equal(getRetentionDetails(source({ vRetIRRF: "10" }, "ABRASF"), "10").status, "unavailable");
   assert.deepEqual(getRetentionDetails(source({ vRetIRRF: "abc", vRetCSLL: "-1", vRetINSS: "0", vRetCP: "1.234" }), "0").items, []);
 });
+
+test("includes ISS only when withheld by the recipient or intermediary", () => {
+  for (const flag of ["1", "2", "3", "", "9"]) {
+    const parsed = { ...source({ vRetPIS: "1.20", vRetCOFINS: "3.80" }), valorIssqn: "5,00" };
+    parsed.extras["NFSe.infNFSe.DPS.infDPS.valores.trib.tribMun.tpRetISSQN"] = flag;
+    const withheld = flag === "2" || flag === "3";
+    const details = getRetentionDetails(parsed, withheld ? "10" : "5");
+    assert.equal(details.status, "complete");
+    assert.deepEqual(details.items.find(item => item.label === "ISS"), withheld ? { label: "ISS", amount: "5.00" } : undefined);
+    if (withheld) assert.equal(getRetentionDetails(parsed, "5").status, "partial");
+  }
+});
