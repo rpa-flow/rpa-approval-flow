@@ -50,3 +50,31 @@ test("includes ISS only when withheld by the recipient or intermediary", () => {
     if (withheld) assert.equal(getRetentionDetails(parsed, "5").status, "partial");
   }
 });
+
+const description = "Retencao PIS: 766,08 x 0,65% = 4,98 | Retencao COFINS: 766,08 x 3% = 22,98 | Retencao IR: 766,08 x 1,5% = 11,49 | Retencao CSSL: 766,08 x 1% = 7,66 | Pedido: 123";
+const grouped = source({ "piscofins.tpRetPisCofins": "3", vRetCSLL: "35.62", vRetIRRF: "11.49" });
+
+test("splits the declared social total and excludes non-withheld ISS", () => {
+  const parsed = { ...grouped, descricaoServico: description, valorIssqn: "15.32",
+    extras: { ...grouped.extras, "NFSe.infNFSe.DPS.infDPS.valores.trib.tribMun.tpRetISSQN": "1" } };
+  assert.deepEqual(getRetentionDetails(parsed, "47.11"), {
+    items: [{ label: "IRRF", amount: "11.49" }, { label: "PIS", amount: "4.98" },
+      { label: "COFINS", amount: "22.98" }, { label: "CSLL", amount: "7.66" }],
+    status: "complete", socialSource: "description", nonWithheldIss: "15.32"
+  });
+});
+
+test("keeps the group if descriptions are missing, duplicated or off by one cent", () => {
+  for (const descricaoServico of ["", description + " | Retenção PIS: 4,98", description.replace("7,66", "7,65")]) {
+    const result = getRetentionDetails({ ...grouped, descricaoServico }, "47.11");
+    assert.equal(result.socialSource, "grouped");
+    assert.deepEqual(result.items[1], { label: "PIS + COFINS + CSLL", amount: "35.62" });
+  }
+});
+
+test("respects the tax combination and ignores own PIS and COFINS debits", () => {
+  for (const [index, label] of ["PIS + COFINS", "PIS", "COFINS", "COFINS + CSLL", "CSLL", "PIS + CSLL"].entries()) {
+    const parsed = source({ "piscofins.tpRetPisCofins": String(index + 4), vRetCSLL: "10", "piscofins.vPis": "2", "piscofins.vCofins": "8" });
+    assert.deepEqual(getRetentionDetails(parsed, "10").items, [{ label, amount: "10.00" }]);
+  }
+});
