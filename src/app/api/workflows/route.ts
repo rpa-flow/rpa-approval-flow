@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
         include: {
           steps: {
             orderBy: { position: "asc" },
-            include: { fields: true, responsibleManagers: { include: { manager: { select: { id: true, nome: true, role: true, ativo: true } } } } }
+            include: { fields: true, responsibleManagers: { include: { manager: { select: { id: true, nome: true, role: true, ativo: true } } } }, allowedNextGroups: { include: { group: { select: { id: true, name: true, active: true } } } } }
           }
         }
       }
@@ -40,6 +40,9 @@ export async function POST(request: NextRequest) {
   const managerIds = Array.from(new Set(parsed.data.steps.flatMap((step) => step.managerIds)));
   const managers = await prisma.manager.findMany({ where: { id: { in: managerIds }, ativo: true, role: { in: ["ADMIN", "GESTOR"] } }, select: { id: true } });
   if (managers.length !== managerIds.length) return NextResponse.json({ error: "Selecione responsáveis ativos com perfil de gestor ou administrador." }, { status: 400 });
+  const groupIds = Array.from(new Set(parsed.data.steps.flatMap((step) => step.nextGroupIds)));
+  const groups = await prisma.approvalGroup.findMany({ where: { id: { in: groupIds }, active: true }, select: { id: true } });
+  if (groups.length !== groupIds.length) return NextResponse.json({ error: "Selecione somente grupos ativos do catálogo." }, { status: 400 });
   try {
     const version = await prisma.$transaction(async (tx) => {
       const documentType = parsed.data.documentType;
@@ -48,7 +51,7 @@ export async function POST(request: NextRequest) {
       const created = await tx.approvalWorkflowVersion.create({
         data: {
           workflowId: workflow.id, number: (last._max.number ?? 0) + 1, createdById: manager.id,
-          steps: { create: parsed.data.steps.map((step, index) => ({ name: step.name, position: index + 1, responsibilityMode: step.responsibilityMode, consultationScope: step.consultationScope, requiresPurchaseOrder: step.requiresPurchaseOrder, responsibleManagers: { create: step.managerIds.map((managerId) => ({ managerId })) }, fields: { create: step.fields.map((field) => ({ fieldKey: field.key, mode: field.mode, required: field.required })) } })) }
+          steps: { create: parsed.data.steps.map((step, index) => ({ name: step.name, position: index + 1, responsibilityMode: step.responsibilityMode, consultationScope: step.consultationScope, requiresPurchaseOrder: step.requiresPurchaseOrder, responsibleManagers: { create: step.managerIds.map((managerId) => ({ managerId })) }, allowedNextGroups: { create: step.nextGroupIds.map((groupId) => ({ groupId })) }, fields: { create: step.fields.map((field) => ({ fieldKey: field.key, mode: field.mode, required: field.required })) } })) }
         },
         include: { steps: { orderBy: { position: "asc" }, include: { fields: true } } }
       });
@@ -62,4 +65,5 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Não foi possível salvar o rascunho." }, { status: 500 });
   }
 }
+
 

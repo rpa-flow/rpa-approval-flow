@@ -29,26 +29,36 @@ export async function resolveStepAssignees(tx: Prisma.TransactionClient, step: A
   return uniqueActiveWorkflowAssignees(candidates);
 }
 
+export async function resolveGroupAssignees(tx: Prisma.TransactionClient, groupId: string) {
+  const group = await tx.approvalGroup.findUnique({
+    where: { id: groupId },
+    include: { members: { include: { manager: { select: { id: true, nome: true, email: true, ativo: true, role: true } } } } }
+  });
+  if (!group?.active) return { group: null, assignees: [] as WorkflowAssignee[] };
+  return { group, assignees: uniqueActiveWorkflowAssignees(group.members.map(({ manager }) => manager)) };
+}
+
 export async function createWorkflowStepAssignments(tx: Prisma.TransactionClient, input: {
   executionId: string;
   invoiceId: string;
   stepId: string;
   assignees: WorkflowAssignee[];
+  assignmentGroup?: { id: string; name: string } | null;
+  assignmentRevision?: number;
 }) {
   return Promise.all(input.assignees.map(async (assignee) => {
-    const task = await tx.invoiceWorkflowTask.create({
-      data: {
-        executionId: input.executionId,
-        stepId: input.stepId,
-        managerId: assignee.id,
-        managerName: assignee.nome,
-        managerEmail: assignee.email
-      }
-    });
+    const taskData = { managerName: assignee.nome, managerEmail: assignee.email, assignedAt: new Date(), completedAt: null, revokedAt: null, assignmentGroupId: input.assignmentGroup?.id ?? null, assignmentGroupName: input.assignmentGroup?.name ?? null };
+    const task = input.assignmentGroup
+      ? await tx.invoiceWorkflowTask.upsert({
+          where: { executionId_stepId_managerId: { executionId: input.executionId, stepId: input.stepId, managerId: assignee.id } },
+          create: { executionId: input.executionId, stepId: input.stepId, managerId: assignee.id, ...taskData },
+          update: taskData
+        })
+      : await tx.invoiceWorkflowTask.create({ data: { executionId: input.executionId, stepId: input.stepId, managerId: assignee.id, ...taskData } });
     await tx.workflowNotification.create({
       data: {
         taskId: task.id,
-        deduplicationKey: `assignment:${task.id}`,
+        deduplicationKey: input.assignmentGroup && input.assignmentRevision !== undefined ? `assignment:${task.id}:group:${input.assignmentRevision}` : `assignment:${task.id}`,
         recipient: task.managerEmail,
         payload: { invoiceId: input.invoiceId, executionId: input.executionId, stepId: input.stepId }
       }
@@ -56,4 +66,5 @@ export async function createWorkflowStepAssignments(tx: Prisma.TransactionClient
     return task;
   }));
 }
+
 

@@ -11,6 +11,7 @@ const stepSchema = z.object({
   name: z.string().trim().min(1).max(120),
   responsibilityMode: z.enum(["SUPPLIER_MANAGERS", "SELECTED_USERS"]),
   managerIds: z.array(z.string().min(1)).max(50),
+  nextGroupIds: z.array(z.string().min(1)).max(100).default([]),
   consultationScope: z.enum(["ASSIGNED", "ALL"]),
   requiresPurchaseOrder: z.boolean(),
   fields: z.array(fieldPolicySchema)
@@ -30,6 +31,12 @@ export const nfseWorkflowDraftSchema = z.object({
     }
     if (new Set(step.managerIds).size !== step.managerIds.length) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["steps", stepIndex, "managerIds"], message: "Há usuários duplicados na etapa." });
+    }
+    if (new Set(step.nextGroupIds).size !== step.nextGroupIds.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["steps", stepIndex, "nextGroupIds"], message: "Há grupos duplicados na etapa." });
+    }
+    if (stepIndex === draft.steps.length - 1 && step.nextGroupIds.length > 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["steps", stepIndex, "nextGroupIds"], message: "A etapa final não pode encaminhar para grupos." });
     }
     const seen = new Set<string>();
     step.fields.forEach((policy, fieldIndex) => {
@@ -90,5 +97,6 @@ export const nfseWorkflowPublishSchema = nfseWorkflowDraftSchema.superRefine((dr
   }
 });
 
-export type NfseWorkflowDraft = z.infer<typeof nfseWorkflowDraftSchema>;
+export type NfseWorkflowDraft = z.input<typeof nfseWorkflowDraftSchema>;
+
 

@@ -5,6 +5,7 @@ import { invoicesAvailableForApproval, legacyInvoiceTypes } from "@/lib/invoice-
 import { sendApprovalRequestEmail } from "@/lib/email";
 import { prisma } from "@/lib/prisma";
 import { createWorkflowStepAssignments, resolveStepAssignees } from "@/lib/workflow/assignees";
+import { syncGroupAssignments } from "@/lib/workflow/sync-group-assignments";
 import { processWorkflowNotifications } from "@/lib/workflow/notifications";
 
 const inputSchema = z.object({ cursor: z.string().min(1).optional() }).strict();
@@ -51,7 +52,7 @@ export async function POST(request: NextRequest) {
           id: true,
           revision: true,
           status: true,
-          tasks: { select: { id: true, stepId: true, managerId: true, managerName: true, managerEmail: true, completedAt: true, step: { select: { name: true, responsibilityMode: true, position: true } } } },
+          tasks: { select: { id: true, stepId: true, managerId: true, managerName: true, managerEmail: true, assignmentGroupId: true, revokedAt: true, completedAt: true, step: { select: { name: true, responsibilityMode: true, position: true } } } },
           version: { select: { steps: { orderBy: { position: "asc" }, take: 1, select: { id: true, name: true, responsibilityMode: true, responsibleManagers: { select: { manager: { select: { id: true, nome: true, email: true, ativo: true, role: true } } } } } } } }
         }
       },
@@ -78,6 +79,22 @@ export async function POST(request: NextRequest) {
   let unchanged = 0;
 
   for (const invoice of batch) {
+    const execution = invoice.workflowExecution;
+    const pendingGroupTask = execution?.tasks.find((task) => !task.completedAt && task.assignmentGroupId);
+    // A blocked group can regain members after its last pending task was revoked.
+    let groupTask = pendingGroupTask;
+    if (!groupTask && execution?.status === "BLOCKED") {
+      const lastPosition = execution.tasks.reduce((max, task) => Math.max(max, task.step.position), 0);
+      groupTask = execution.tasks.find((task) => task.step.position === lastPosition && task.revokedAt && task.assignmentGroupId);
+    }
+    if (execution && groupTask?.assignmentGroupId && (execution.status === "ACTIVE" || execution.status === "BLOCKED")) {
+      const result = await syncGroupAssignments({ invoiceId: invoice.id, executionId: execution.id, revision: execution.revision, status: execution.status, stepId: groupTask.stepId, groupId: groupTask.assignmentGroupId, actor: manager });
+      if (result === "changed") {
+        changed += 1;
+        try { await processWorkflowNotifications(); } catch { /* Os avisos permanecem pendentes. */ }
+      } else unchanged += 1;
+      continue;
+    }
     if (!invoice.fornecedor) continue;
     const supplierResult = supplierResults.get(invoice.fornecedor.id) ?? {
       supplierId: invoice.fornecedor.id,
@@ -94,7 +111,6 @@ export async function POST(request: NextRequest) {
     const currentWorkflowManagerIds = invoice.fornecedor.managerSuppliers.map((link) => link.manager.id).sort();
     const currentManagerIds = invoice.fornecedor.managerSuppliers.filter((link) => link.manager.role === "GESTOR").map((link) => link.manager.id).sort();
     const previousManagerIds = [...invoice.gestoresSincronizadosIds].sort();
-    const execution = invoice.workflowExecution;
     const pendingTasks = execution?.tasks.filter((task) => !task.completedAt) ?? [];
 
     if (execution?.status === "BLOCKED" && execution.tasks.length === 0) {

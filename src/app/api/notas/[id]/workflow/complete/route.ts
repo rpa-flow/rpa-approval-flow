@@ -6,7 +6,7 @@ import { getSessionManager } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { isPaymentDateKeyAllowed, paymentDateAtSaoPauloNoon, utcDateKey } from "@/lib/payment-date";
 import { processWorkflowNotifications } from "@/lib/workflow/notifications";
-import { createWorkflowStepAssignments, resolveStepAssignees } from "@/lib/workflow/assignees";
+import { createWorkflowStepAssignments, resolveGroupAssignees, resolveStepAssignees } from "@/lib/workflow/assignees";
 import { fiscalWorkflowProblem } from "@/lib/workflow/fiscal-eligibility";
 
 const fieldsSchema = z.object({
@@ -17,7 +17,7 @@ const fieldsSchema = z.object({
   observacaoValidacao: z.string().max(500).nullable().optional(),
   serviceEvaluation: z.object({ rating: z.number().int().min(1).max(5), comment: z.string().max(1000).optional(), riskLevel: z.enum(["BAIXO", "MEDIO", "ALTO"]), qualifica: z.enum(["SIM", "NAO"]).optional() }).strict().optional()
 }).strict();
-const bodySchema = z.object({ executionId: z.string().min(1).optional(), revision: z.number().int().positive(), idempotencyKey: z.string().min(1).max(120), fields: fieldsSchema }).strict();
+const bodySchema = z.object({ executionId: z.string().min(1).optional(), revision: z.number().int().positive(), idempotencyKey: z.string().min(1).max(120), nextGroupId: z.string().min(1).optional(), fields: fieldsSchema }).strict();
 
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
   const manager = await getSessionManager();
@@ -27,11 +27,11 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
   const parsed = bodySchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Dados inválidos.", details: parsed.error.flatten() }, { status: 400 });
   const input = parsed.data;
-  const payloadHash = createHash("sha256").update(JSON.stringify({ revision: input.revision, fields: input.fields })).digest("hex");
+  const payloadHash = createHash("sha256").update(JSON.stringify(input.nextGroupId === undefined ? { revision: input.revision, fields: input.fields } : { revision: input.revision, fields: input.fields, nextGroupId: input.nextGroupId })).digest("hex");
   try {
     const outcome = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${params.id} FOR UPDATE`;
-      const invoice = await tx.invoice.findUnique({ where: { id: params.id }, include: { adminReview: true, serviceEvaluation: true, workflowExecution: { include: { tasks: { where: { completedAt: null }, include: { step: { include: { fields: true } } } }, version: { include: { steps: { orderBy: { position: "asc" }, include: { responsibleManagers: { include: { manager: true } } } } } } } } } });
+      const invoice = await tx.invoice.findUnique({ where: { id: params.id }, include: { adminReview: true, serviceEvaluation: true, workflowExecution: { include: { tasks: { where: { completedAt: null }, include: { step: { include: { fields: true, allowedNextGroups: { include: { group: true } } } } } }, version: { include: { steps: { orderBy: { position: "asc" }, include: { responsibleManagers: { include: { manager: true } } } } } } } } } });
       if (!invoice?.workflowExecution) return { code: 404, error: "Workflow não encontrado." };
       const execution = invoice.workflowExecution;
       const fiscal = invoice.documentType === "NFE" || invoice.documentType === "CTE";
@@ -70,8 +70,14 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       }
       if (task.step.requiresPurchaseOrder && !values.ordemCompra?.trim() && !values.ocContrato?.trim()) return { code: 400, error: "Informe ordem de compra ou contrato." };
       const next = execution.version.steps.find((step) => step.position > task.step.position);
-      const nextAssignees = next ? await resolveStepAssignees(tx, next, invoice.fornecedorId) : [];
-      if (next && !nextAssignees.length) return { code: 409, error: `A próxima etapa (${next.name}) não tem responsáveis ativos para este fornecedor.` };
+      const allowedGroups = task.step.allowedNextGroups;
+      if (allowedGroups.length && (!input.nextGroupId || !allowedGroups.some(({ group }) => group.id === input.nextGroupId && group.active))) return { code: 400, error: "Escolha um grupo ativo permitido para a próxima etapa." };
+      if (!allowedGroups.length && input.nextGroupId) return { code: 400, error: "Esta etapa não permite escolher grupo para o próximo encaminhamento." };
+      const chosenGroup = input.nextGroupId ? allowedGroups.find(({ group }) => group.id === input.nextGroupId)?.group : null;
+      if (chosenGroup) await tx.$queryRaw`SELECT id FROM "ApprovalGroup" WHERE id = ${chosenGroup.id} FOR UPDATE`;
+      const groupResolution = chosenGroup ? await resolveGroupAssignees(tx, chosenGroup.id) : null;
+      const nextAssignees = !next ? [] : groupResolution ? groupResolution.assignees : await resolveStepAssignees(tx, next, invoice.fornecedorId);
+      if (next && !nextAssignees.length) return { code: 409, error: groupResolution ? `O grupo ${groupResolution.group?.name ?? "selecionado"} não tem membros ativos elegíveis.` : `A próxima etapa (${next.name}) não tem responsáveis ativos para este fornecedor.` };
       const now = new Date();
       if (!next && !fiscal) {
         if (!values.ordemCompra?.trim() && !values.ocContrato?.trim()) return { code: 400, error: "Informe ordem de compra ou contrato." };
@@ -90,14 +96,14 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       await tx.invoiceWorkflowTask.updateMany({ where: { executionId: execution.id, stepId: task.stepId, completedAt: null }, data: { completedAt: now } });
       let nextTaskId: string | null = null;
       if (next) {
-        const nextTasks = await createWorkflowStepAssignments(tx, { executionId: execution.id, invoiceId: invoice.id, stepId: next.id, assignees: nextAssignees });
+        const nextTasks = await createWorkflowStepAssignments(tx, { executionId: execution.id, invoiceId: invoice.id, stepId: next.id, assignees: nextAssignees, assignmentGroup: groupResolution?.group ? { id: groupResolution.group.id, name: groupResolution.group.name } : null, assignmentRevision: input.revision + 1 });
         nextTaskId = nextTasks[0]?.id ?? null;
       } else {
         await tx.noteStatusHistory.create({ data: { invoiceId: invoice.id, actorId: manager.id, actorName: manager.nome, actorEmail: manager.email, previousStatus: invoice.status, newStatus: "APROVADO" } });
       }
       const result = { executionId: execution.id, revision: input.revision + 1, completed: !next, nextTaskId };
       const beforeFields = Object.fromEntries(Object.keys(input.fields).map((key) => [key, key === "serviceEvaluation" ? invoice.serviceEvaluation : invoice[key as keyof typeof invoice]]));
-      await tx.noteAuditLog.create({ data: { invoiceId: invoice.id, actorId: manager.id, actorName: manager.nome, actorEmail: manager.email, actionType: "WORKFLOW_STEP_COMPLETED", actionDescription: `Etapa ${task.step.name} concluída por ${manager.nome}`, previousStatus: invoice.status, newStatus: next ? invoice.status : "APROVADO", beforeData: JSON.parse(JSON.stringify({ stepId: task.stepId, assignedManagerIds: execution.tasks.map((item) => item.managerId), fields: beforeFields })) as Prisma.InputJsonValue, afterData: { ...result, fields: input.fields } as Prisma.InputJsonValue } });
+      await tx.noteAuditLog.create({ data: { invoiceId: invoice.id, actorId: manager.id, actorName: manager.nome, actorEmail: manager.email, actionType: "WORKFLOW_STEP_COMPLETED", actionDescription: `Etapa ${task.step.name} concluída por ${manager.nome}`, previousStatus: invoice.status, newStatus: next ? invoice.status : "APROVADO", beforeData: JSON.parse(JSON.stringify({ stepId: task.stepId, assignedManagerIds: execution.tasks.map((item) => item.managerId), fields: beforeFields })) as Prisma.InputJsonValue, afterData: { ...result, fields: input.fields, ...(chosenGroup ? { nextGroup: { id: chosenGroup.id, name: chosenGroup.name }, assignedManagerIds: nextAssignees.map((item) => item.id) } : {}) } as Prisma.InputJsonValue } });
       await tx.workflowCommand.create({ data: { executionId: execution.id, idempotencyKey: input.idempotencyKey, actorId: manager.id, action: "COMPLETE", payloadHash, result } });
       return { code: 200, result };
     });
@@ -110,4 +116,5 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     return NextResponse.json({ error: "Não foi possível concluir a etapa." }, { status: 500 });
   }
 }
+
 
