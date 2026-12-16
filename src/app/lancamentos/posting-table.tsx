@@ -23,7 +23,7 @@ type Posting = {
   cells: (string | null)[];
 };
 const columns = ["Empresa tomadora", "Pagamento", "Cód. fornecedor", "Nota", "Série", "Emissão",
-  "Valor líquido", "Valor serviço", "CNPJ prestador", "Município de incidência", "Retenções", "OC contrato", "Ordem de compra", "ID"];
+  "Valor líquido", "Valor serviço", "CNPJ prestador", "Município de incidência", "Retenções", "OC contrato", "Ordem de compra"];
 
 export function PostingTable({ rows }: { rows: Posting[] }) {
   const router = useRouter();
@@ -95,7 +95,7 @@ export function PostingTable({ rows }: { rows: Posting[] }) {
 
   const query = search.trim().toLowerCase();
   const filtered = query ? rows.filter(row =>
-    row.tomadorCnpj?.includes(query) || row.cells.some(cell => cell?.toLowerCase().includes(query))
+    row.id.toLowerCase().includes(query) || row.tomadorCnpj?.includes(query) || row.cells.some(cell => cell?.toLowerCase().includes(query))
   ) : rows;
   const feedback = message && <p role={type === "error" ? "alert" : "status"}
     className={type === "error" ? "message feedback-error" : "message"}>{message}</p>;

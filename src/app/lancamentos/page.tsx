@@ -92,7 +92,7 @@ export default async function PostingsPage() {
         row.valorServico === null ? null : money.format(Number(row.valorServico)),
         row.prestadorCnpj, row.municipioIncidencia,
         row.valorTotalRetido === null ? null : money.format(Number(row.valorTotalRetido)),
-        row.ocContrato, row.ordemCompra, row.id
+        row.ocContrato, row.ordemCompra
       ]
     }))} />
   </AppLayout>;
