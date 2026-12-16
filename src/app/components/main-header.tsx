@@ -49,7 +49,8 @@ export function MainHeader(_: MainHeaderProps) {
         if (isMounted) {
           setRole(data.manager.role as ManagerRole);
           setOwner(data.manager.donoContrato === true);
-          setPending(data.manager.pagamentoContratoPendente === true);
+          const hidden = document.cookie.split(";").some(cookie => cookie.trim() === "contract_reminder_hidden=1");
+          setPending(data.manager.pagamentoContratoPendente === true && !hidden);
           setIsSa(data.manager.role === "ADMIN" && data.manager.acessoLancamentos === true);
           setAcessoRelatorios(Boolean(data.manager.acessoRelatorios));
         }
@@ -98,9 +99,22 @@ export function MainHeader(_: MainHeaderProps) {
     <AppHeader links={filteredLinks} onLogout={logout} />
     {owner && pending && (
       <div className="flex justify-end" role="status">
-        <Link href="/contrato" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 hover:underline">
-          Pagamento do contrato pendente
-        </Link>
+        <div className="flex items-center rounded-md border border-amber-300 bg-amber-50 text-amber-900">
+          <Link href="/contrato" className="px-2 py-1 text-xs font-semibold hover:underline">
+            Pagamento do contrato pendente
+          </Link>
+          <button
+            type="button"
+            aria-label="Fechar aviso até o próximo login"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-transparent p-0 text-lg leading-none text-amber-900 hover:bg-amber-100"
+            onClick={() => {
+              document.cookie = "contract_reminder_hidden=1; Path=/; SameSite=Lax";
+              setPending(false);
+            }}
+          >
+            ×
+          </button>
+        </div>
       </div>
     )}
   </>;
