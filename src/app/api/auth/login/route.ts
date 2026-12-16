@@ -28,6 +28,7 @@ export async function POST(request: NextRequest) {
       }
     });
 
+    response.cookies.delete("contract_reminder_hidden");
     response.cookies.set(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
