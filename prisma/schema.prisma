@@ -7,6 +7,15 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model ContractPayment {
+  month     String    @id @db.VarChar(7)
+  amount    Decimal   @db.Decimal(12, 2)
+  paidAt    DateTime? @db.Date
+  paidBy    String?
+  createdBy String
+  createdAt DateTime  @default(now())
+}
+
 enum InvoiceStatus {
   AGUARDANDO_APROVACAO
   APROVADO

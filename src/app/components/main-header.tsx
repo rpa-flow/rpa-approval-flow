@@ -2,6 +2,7 @@
 
 import { ComponentType, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { BarChart3, Building2, FileText, Truck, LayoutDashboard, Settings, Tags, UserCircle, Users } from "lucide-react";
 import { AppHeader } from "@/app/components/app-header";
 
@@ -10,6 +11,7 @@ type HeaderLink = { href: string; label: string; icon: ComponentType<{ size?: nu
 const DEFAULT_HEADER_LINKS: HeaderLink[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/lancamentos", label: "Lançamentos", icon: FileText },
+  { href: "/contrato", label: "Contrato", icon: FileText },
   { href: "/relatorios", label: "Relatórios", icon: BarChart3 },
   { href: "/notas", label: "Lançar nota", icon: FileText },
   { href: "/fornecedores", label: "Fornecedores", icon: Truck },
@@ -31,6 +33,8 @@ type MainHeaderProps = {
 export function MainHeader(_: MainHeaderProps) {
   const [role, setRole] = useState<ManagerRole | null>(null);
   const [isSa, setIsSa] = useState(false);
+  const [owner, setOwner] = useState(false);
+  const [pending, setPending] = useState(false);
   const [acessoRelatorios, setAcessoRelatorios] = useState(false);
   const router = useRouter();
 
@@ -44,6 +48,8 @@ export function MainHeader(_: MainHeaderProps) {
         const data = await res.json();
         if (isMounted) {
           setRole(data.manager.role as ManagerRole);
+          setOwner(data.manager.donoContrato === true);
+          setPending(data.manager.pagamentoContratoPendente === true);
           setIsSa(data.manager.role === "ADMIN" && data.manager.acessoLancamentos === true);
           setAcessoRelatorios(Boolean(data.manager.acessoRelatorios));
         }
@@ -63,6 +69,7 @@ export function MainHeader(_: MainHeaderProps) {
       ...link,
       children: link.children?.filter((child) => !child.adminOnly || role === "ADMIN")
     })).filter((link) => {
+      if (link.href === "/contrato") return owner || isSa;
       if (["/lancamentos", "/empresas", "/notas/revisoes", "/configuracoes"].includes(link.href)) {
         return isSa;
       }
@@ -80,12 +87,21 @@ export function MainHeader(_: MainHeaderProps) {
 
       return true;
     });
-  }, [isSa, acessoRelatorios, role]);
+  }, [isSa, owner, acessoRelatorios, role]);
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
   }
 
-  return <AppHeader links={[...filteredLinks]} onLogout={logout} />;
+  return <>
+    <AppHeader links={filteredLinks} onLogout={logout} />
+    {owner && pending && (
+      <div className="flex justify-end" role="status">
+        <Link href="/contrato" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 hover:underline">
+          Pagamento do contrato pendente
+        </Link>
+      </div>
+    )}
+  </>;
 }
