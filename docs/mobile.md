@@ -15,6 +15,8 @@ Abrir `/mobile` com a conta de gestor. No Chrome Android, usar o menu para adici
 
 ## Validação em homologação
 
+Ao voltar ao aplicativo, o navegador consulta `/mobile/version`, gerado no build. Se a versão mudou, a página recarrega automaticamente. Com uma nota aberta, a atualização espera o retorno à lista. Durante o preenchimento do login, aguarda a autenticação. Sem conexão, a próxima retomada permite uma nova tentativa. Não há consulta periódica.
+
 - Inscrever dois aparelhos de um gestor. Atribuir uma nova tarefa a ele, processar notificações e conferir o aviso genérico nos dois. O segundo processamento da mesma tarefa não deve reenviar. Falhas transitórias não têm repetição automática. Respostas 404 e 410 removem a inscrição.
 - Tocar no aviso com sessão válida e expirada. Conferir a nota correta após login. Tentar outra conta sem a atribuição e conferir que a tarefa não abre.
 - Verificar campos obrigatórios, escolha de grupo quando exigida, aprovação, recusa com justificativa e retirada da pendência. Reabrir ou reatribuir para testar novo aviso.

@@ -8,6 +8,7 @@ import { workflowFields, type DocumentType } from "@/lib/workflow/field-catalog"
 import { paymentDateAtSaoPauloNoon } from "@/lib/payment-date";
 import type { PaginationMetadata } from "@/lib/pagination";
 import { disableDevicePush } from "./device";
+import { useMobileUpdate } from "./use-mobile-update";
 
 type Manager = { id: string; nome: string; role: string };
 type Execution = { id: string; revision: number };
@@ -44,6 +45,9 @@ function send(body: unknown, method = "POST") {
 export default function MobileApp({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<Manager | null>(null);
   const [busy, setBusy] = useState(true);
+  const [editingLogin, setEditingLogin] = useState(false);
+  const [note, setNote] = useState<Note>();
+  useMobileUpdate(busy || !!note || (!user && editingLogin));
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -82,7 +86,7 @@ export default function MobileApp({ children }: { children: ReactNode }) {
       {user && <button className="btn-secondary !w-auto shrink-0" disabled={busy} onClick={() => void authenticate()}>Sair</button>}
     </header>
     {error && <p role="alert" className="text-rose-800">{error}</p>}
-    {!user ? <form className="space-y-5 rounded-xl border bg-white p-5" onSubmit={e => {
+    {!user ? <form className="space-y-5 rounded-xl border bg-white p-5" onInput={() => setEditingLogin(true)} onSubmit={e => {
       e.preventDefault();
       void authenticate(new FormData(e.currentTarget));
     }}>
@@ -90,11 +94,16 @@ export default function MobileApp({ children }: { children: ReactNode }) {
       <label className="approval-field">Senha<input className="approval-field-control" type="password" autoComplete="current-password" name="senha" required /></label>
       <button disabled={busy} className="btn-primary w-full">{busy ? "Verificando…" : "Entrar"}</button>
     </form> : user.role !== "GESTOR" && user.role !== "ADMIN" ? <p>Use o site completo para acessar sua conta.</p>
-      : <Inbox user={user}>{children}</Inbox>}
+      : <Inbox user={user} note={note} setNote={setNote}>{children}</Inbox>}
   </main>;
 }
 
-function Inbox({ user, children }: { user: Manager; children: ReactNode }) {
+function Inbox({ user, children, note, setNote }: {
+  user: Manager;
+  children: ReactNode;
+  note?: Note;
+  setNote: (note: Note | undefined) => void;
+}) {
   const [target, setTarget] = useState(() => new URLSearchParams(window.location.search).get("invoiceId"));
   const [page, setPage] = useState(1);
   const admin = user.role === "ADMIN";
@@ -102,7 +111,6 @@ function Inbox({ user, children }: { user: Manager; children: ReactNode }) {
   const labels = admin ? ["Aprovadas", "Processadas"] : ["Pendentes", "Todas"];
   const [refresh, setRefresh] = useState(0);
   const [result, setResult] = useState<Listing>();
-  const [note, setNote] = useState<Note>();
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
@@ -120,7 +128,7 @@ function Inbox({ user, children }: { user: Manager; children: ReactNode }) {
       if (target) setNote(data.items.find(item => item.id === target));
     }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
-  }, [target, page, admin, tab, refresh]);
+  }, [target, page, admin, tab, refresh, setNote]);
 
   function back(message = "") {
     if (target) window.history.replaceState(window.history.state, "", "/mobile");
