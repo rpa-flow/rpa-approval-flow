@@ -1,9 +1,18 @@
 import { prisma } from "@/lib/prisma";
+import { processMobilePush } from "@/lib/mobile-push";
 import { sendApprovalRequestEmail } from "@/lib/email";
 import { invoicesAvailableForApproval } from "@/lib/invoice-admin-review-access";
 
 /** Envia um lote limitado. Uma interrupção durante o envio exige revisão antes de reenviar. */
 export async function processWorkflowNotifications(limit = 20) {
+  const [email] = await Promise.all([
+    processEmailNotifications(limit),
+    processMobilePush(limit).catch(() => console.warn("Fila de avisos mobile indisponível."))
+  ]);
+  return email;
+}
+
+async function processEmailNotifications(limit: number) {
   const now = new Date();
   const expired = await prisma.workflowNotification.findMany({ where: { status: "PROCESSING", leaseUntil: { lt: now } }, select: { id: true }, take: limit });
   for (const item of expired) {

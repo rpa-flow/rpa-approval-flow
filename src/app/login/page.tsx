@@ -111,6 +111,9 @@ export default function LoginPage() {
             <Link className="font-semibold text-brand hover:underline" href="/recuperar-senha">
               Esqueci minha senha
             </Link>
+            <Link className="mt-2 block py-2 font-semibold text-brand underline sm:hidden" href="/mobile">
+              Abrir aprovações no celular
+            </Link>
           </div>
           {erro && <Alert className="mt-4" variant="destructive">{erro}</Alert>}
         </CardContent>
