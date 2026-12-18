@@ -1,3 +1,4 @@
+import type { MobileSubscription, Prisma } from "@prisma/client";
 import * as webpush from "web-push";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -21,9 +22,9 @@ export const pushEndpoint = z.string().max(2048).url().refine(value => {
 export async function processMobilePush(limit: number) {
   const vapidDetails = pushConfig();
   if (!vapidDetails) return;
-  const where = {
+  const where: Prisma.InvoiceWorkflowTaskWhereInput = {
     pushPending: true, completedAt: null, revokedAt: null,
-    manager: { ativo: true, role: "GESTOR" as const, mobileSubscriptions: { some: {} } },
+    manager: { ativo: true, role: { in: ["GESTOR", "ADMIN"] }, mobileSubscriptions: { some: {} } },
     execution: { status: "ACTIVE" as const, currentInvoiceId: { not: null }, invoice: invoicesAvailableForApproval() }
   };
   const tasks = await prisma.invoiceWorkflowTask.findMany({
@@ -41,18 +42,25 @@ export async function processMobilePush(limit: number) {
     if (!claim.count) return;
     const payload = JSON.stringify({ invoiceId: task.execution.currentInvoiceId });
     await Promise.allSettled(task.manager.mobileSubscriptions.map(async device => {
-      if (device.updatedAt > task.assignedAt || !pushEndpoint.safeParse(device.endpoint).success) return;
-      const { endpoint, p256dh, auth } = device;
-      try {
-        await webpush.sendNotification({ endpoint, keys: { p256dh, auth } }, payload,
-          { vapidDetails, timeout: 3000, TTL: 3600 });
-      } catch (error) {
-        if (error instanceof webpush.WebPushError && [404, 410].includes(error.statusCode)) {
-          await prisma.mobileSubscription.deleteMany({ where: { id: device.id, updatedAt: device.updatedAt } });
-        } else {
-          console.warn("Falha ao entregar aviso mobile.");
-        }
-      }
+      if (device.updatedAt > task.assignedAt) return;
+      await deliverPush(device, payload, vapidDetails);
     }));
   }));
+}
+
+export async function deliverPush(device: MobileSubscription, payload: string, vapidDetails: NonNullable<ReturnType<typeof pushConfig>>) {
+  const { endpoint, p256dh, auth } = device;
+  if (!pushEndpoint.safeParse(endpoint).success) return "invalid";
+  try {
+    await webpush.sendNotification({ endpoint, keys: { p256dh, auth } }, payload,
+      { vapidDetails, timeout: 3000, TTL: 3600 });
+    return "accepted";
+  } catch (error) {
+    if (error instanceof webpush.WebPushError && [404, 410].includes(error.statusCode)) {
+      await prisma.mobileSubscription.deleteMany({ where: { id: device.id, updatedAt: device.updatedAt } });
+      return "invalid";
+    }
+    console.warn("Falha ao entregar aviso mobile.");
+    return "failed";
+  }
 }

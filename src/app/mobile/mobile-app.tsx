@@ -8,6 +8,7 @@ import { workflowFields, type DocumentType } from "@/lib/workflow/field-catalog"
 import { paymentDateAtSaoPauloNoon } from "@/lib/payment-date";
 import type { PaginationMetadata } from "@/lib/pagination";
 import { disableDevicePush } from "./device";
+import { useMobileUpdate } from "./use-mobile-update";
 
 type Manager = { id: string; nome: string; role: string };
 type Execution = { id: string; revision: number };
@@ -44,6 +45,9 @@ function send(body: unknown, method = "POST") {
 export default function MobileApp({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<Manager | null>(null);
   const [busy, setBusy] = useState(true);
+  const [editingLogin, setEditingLogin] = useState(false);
+  const [note, setNote] = useState<Note>();
+  useMobileUpdate(busy || !!note || (!user && editingLogin));
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -82,7 +86,7 @@ export default function MobileApp({ children }: { children: ReactNode }) {
       {user && <button className="btn-secondary !w-auto shrink-0" disabled={busy} onClick={() => void authenticate()}>Sair</button>}
     </header>
     {error && <p role="alert" className="text-rose-800">{error}</p>}
-    {!user ? <form className="space-y-5 rounded-xl border bg-white p-5" onSubmit={e => {
+    {!user ? <form className="space-y-5 rounded-xl border bg-white p-5" onInput={() => setEditingLogin(true)} onSubmit={e => {
       e.preventDefault();
       void authenticate(new FormData(e.currentTarget));
     }}>
@@ -90,26 +94,30 @@ export default function MobileApp({ children }: { children: ReactNode }) {
       <label className="approval-field">Senha<input className="approval-field-control" type="password" autoComplete="current-password" name="senha" required /></label>
       <button disabled={busy} className="btn-primary w-full">{busy ? "Verificando…" : "Entrar"}</button>
     </form> : user.role !== "GESTOR" && user.role !== "ADMIN" ? <p>Use o site completo para acessar sua conta.</p>
-      : <Inbox user={user}>{children}</Inbox>}
+      : <Inbox user={user} note={note} setNote={setNote}>{children}</Inbox>}
   </main>;
 }
 
-function Inbox({ user, children }: { user: Manager; children: ReactNode }) {
+function Inbox({ user, children, note, setNote }: {
+  user: Manager;
+  children: ReactNode;
+  note?: Note;
+  setNote: (note: Note | undefined) => void;
+}) {
   const [target, setTarget] = useState(() => new URLSearchParams(window.location.search).get("invoiceId"));
   const [page, setPage] = useState(1);
   const admin = user.role === "ADMIN";
   const [tab, setTab] = useState(0);
-  const labels = admin ? ["Aprovadas", "Processadas"] : ["Pendentes", "Todas"];
+  const labels = admin ? ["Minhas pendências", "Aprovadas", "Processadas"] : ["Pendentes", "Todas"];
   const [refresh, setRefresh] = useState(0);
   const [result, setResult] = useState<Listing>();
-  const [note, setNote] = useState<Note>();
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ page: String(page), compact: "true" });
-    if (admin) params.set("status", tab === 0 ? "APROVADO" : "PROCESSADO");
+    if (admin && tab > 0) params.set("status", tab === 1 ? "APROVADO" : "PROCESSADO");
     else params.set("myApprovals", String(tab === 0));
     if (target) params.set("invoiceId", target);
     setResult(undefined);
@@ -120,7 +128,7 @@ function Inbox({ user, children }: { user: Manager; children: ReactNode }) {
       if (target) setNote(data.items.find(item => item.id === target));
     }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
-  }, [target, page, admin, tab, refresh]);
+  }, [target, page, admin, tab, refresh, setNote]);
 
   function back(message = "") {
     if (target) window.history.replaceState(window.history.state, "", "/mobile");
@@ -136,14 +144,19 @@ function Inbox({ user, children }: { user: Manager; children: ReactNode }) {
   return <>
     {target ? <button className="btn-secondary" onClick={() => back()}>Voltar à lista</button> :
       <div className="flex gap-2">
-        {labels.map((label, i) => <button key={label} aria-pressed={tab === i}
+        {admin ? (
+          <select aria-label="Lista de notas" className="approval-field-control min-w-0 flex-1" value={tab}
+            onChange={event => { setPage(1); setTab(Number(event.target.value)); setNotice(""); }}>
+            {labels.map((label, i) => <option key={label} value={i}>{label}</option>)}
+          </select>
+        ) : labels.map((label, i) => <button key={label} aria-pressed={tab === i}
           className={"flex-1 !px-2 " + (tab === i ? "btn-primary" : "btn-secondary")}
           onClick={() => { setPage(1); setTab(i); setNotice(""); }}>{label}</button>)}
         <button aria-label="Atualizar notas" className="btn-secondary !w-auto shrink-0" onClick={() => { setRefresh(n => n + 1); setNotice(""); }}><RefreshCw size={18} /></button>
       </div>}
     {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-emerald-900">{notice}</p>}
     {error ? <p role="alert" className="text-rose-800">{error}</p> : !result ? <p role="status">Carregando notas…</p>
-      : !result.items.length ? <p>{target ? "Nota indisponível nesta consulta." : admin ? (tab === 0 ? "Nenhuma nota aprovada." : "Nenhuma nota processada.") : tab === 0 ? "Nenhuma nota pendente." : "Nenhuma nota encontrada."}</p>
+      : !result.items.length ? <p>{target ? "Nota indisponível nesta consulta." : admin && tab > 0 ? (tab === 1 ? "Nenhuma nota aprovada." : "Nenhuma nota processada.") : tab === 0 ? "Nenhuma nota pendente." : "Nenhuma nota encontrada."}</p>
       : <ul className="divide-y rounded-xl border bg-white">{result.items.map(item =>
         <li key={item.id}><button className="flex w-full items-center justify-between gap-2 p-4 text-left" onClick={() => { setNote(item); window.scrollTo(0, 0); }}>
           <span className="min-w-0 space-y-1"><Summary note={item} /></span>
@@ -154,7 +167,7 @@ function Inbox({ user, children }: { user: Manager; children: ReactNode }) {
       {pagination.page} / {pagination.totalPages}
       <button className="btn-secondary" disabled={!pagination.hasNextPage} onClick={() => { setPage(pagination.page + 1); window.scrollTo(0, 0); }}>Próxima</button>
     </nav>}
-    {!admin && children}
+    {children}
   </>;
 }
 
@@ -183,7 +196,7 @@ const legacyFields: ApprovalFieldPolicy[] = ["dataPagamento", "ordemCompra", "oc
 
 function Decision({ note, user, back }: { note: Note; user: Manager; back: (message?: string) => void }) {
   const flow = note.workflowExecution;
-  const canDecide = user.role === "GESTOR";
+  const canDecide = user.role === "GESTOR" || user.role === "ADMIN";
   const active = canDecide && flow?.status === "ACTIVE" && flow.tasks.some(task => task.managerId === user.id);
   const legacy = canDecide && (!flow || flow.status === "COMPLETED") && (!note.documentType || note.documentType === "NFSE")
     && ["AGUARDANDO_APROVACAO", "DADOS_INCONSISTENTES", "RECUSADO"].includes(note.status);

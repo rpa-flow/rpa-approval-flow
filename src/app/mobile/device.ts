@@ -9,7 +9,7 @@ async function request(method: string, body?: unknown, headers?: HeadersInit) {
   return result;
 }
 
-export async function deviceStatus() {
+async function subscriptionHeaders() {
   const reg = await navigator.serviceWorker.register("/mobile-sw.js", { scope: "/mobile" });
   const sub = await reg.pushManager.getSubscription();
   const headers = new Headers();
@@ -17,9 +17,23 @@ export async function deviceStatus() {
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sub.endpoint));
     headers.set("x-push-id", Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join(""));
   }
-  return (await request("GET", undefined, headers)).json() as Promise<{
+  return headers;
+}
+
+export async function testDevicePush() {
+  const headers = await subscriptionHeaders();
+  if (!headers.has("x-push-id")) return 404;
+  const result = await fetch("/api/mobile/push/test", {
+    method: "POST", headers, signal: AbortSignal.timeout(8000)
+  });
+  return result.status;
+}
+
+export async function deviceStatus() {
+  return (await request("GET", undefined, await subscriptionHeaders())).json() as Promise<{
     publicKey: string | null;
     subscribed: boolean;
+    canTest: boolean;
   }>;
 }
 

@@ -1,10 +1,10 @@
 // A sessão e os dados fiscais permanecem sob controle do servidor.
 self.addEventListener("push", event => {
-  const { invoiceId } = event.data?.json() || {};
+  const { invoiceId, test } = event.data?.json() || {};
   event.waitUntil(self.registration.showNotification("Minas • Aprovações", {
-    body: "Você recebeu uma tarefa de aprovação. Toque para conferir.",
+    body: test ? "Teste de notificação neste aparelho." : "Você recebeu uma tarefa de aprovação. Toque para conferir.",
     icon: "/mobile-192.png",
-    tag: invoiceId,
+    tag: test ? "push-test" : invoiceId,
     data: { invoiceId }
   }));
 });
