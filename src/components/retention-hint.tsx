@@ -12,13 +12,14 @@ export function RetentionHint({ details }: { details?: RetentionDetails }) {
 }
 
 export function RetentionBreakdown({ details }: { details?: RetentionDetails }) {
+  const issRate = details?.issRate ? ` (${details.issRate}%)` : "";
   return (
     <div className="mt-2 rounded-md border border-border bg-surface-container-low p-3 text-text">
       {details?.items.length ? <>
         <p className="font-semibold">Retenções identificadas no XML</p>
         <dl className="mt-2 space-y-1">
           {details.items.map((item) => <div key={item.label} className="flex flex-wrap justify-between gap-x-3 gap-y-1">
-            <dt>{item.label}</dt>
+            <dt>{item.label}{item.label === "ISS" && issRate}</dt>
             <dd className="font-medium tabular-nums">{currency.format(Number(item.amount))}</dd>
           </div>)}
         </dl>
@@ -27,7 +28,7 @@ export function RetentionBreakdown({ details }: { details?: RetentionDetails }) 
         {details.status === "partial" && <p className="mt-2 text-muted">Os valores identificados não fecham com o total retido. A composição completa não pôde ser confirmada.</p>}
       </> : <p>O detalhamento das retenções não está disponível para esta nota.</p>}
       {details?.nonWithheldIss && <p className="mt-3 flex justify-between gap-2 border-t pt-2 text-muted">
-        <span>ISS destacado (não retido)</span><span>{currency.format(Number(details.nonWithheldIss))}</span>
+        <span>ISS{issRate} destacado (não retido)</span><span>{currency.format(Number(details.nonWithheldIss))}</span>
       </p>}
     </div>
   );
