@@ -9,9 +9,13 @@
 
 ## Instalação e uso
 
-O ADMIN pode consultar a lista e os detalhes nas abas **Aprovadas** e **Processadas**. O aplicativo reserva as decisões e os avisos de atribuição ao gestor.
+O ADMIN encontra as próprias tarefas em **Minhas pendências** e pode consultar **Aprovadas** e **Processadas**. ADMIN e GESTOR podem ativar avisos e decidir as próprias pendências pelas regras do fluxo.
 
-Abrir `/mobile` com a conta de gestor. No Chrome Android, usar o menu para adicionar à tela inicial e escolher instalar. No iPhone, abrir no Safari, compartilhar e adicionar à Tela de Início. Manter a opção de abrir como aplicativo quando disponível. Abrir pelo ícone, entrar e ativar os avisos no fim da lista. A permissão é individual por aparelho. Usar **Sair** no aplicativo antes de trocar de conta. A expiração da sessão não cancela avisos. É preciso conexão para listar e decidir.
+### Teste de push do SA
+
+Entre com o ADMIN definido em `SA_MANAGER_ID`. Em **Avisos neste aparelho**, ative os avisos e toque em **Enviar notificação de teste**. Confira a mensagem de teste no aparelho. A aceitação pelo serviço não garante exibição. A rota `POST /api/mobile/push/test` exige sessão SA e o cabeçalho `x-push-id` com o SHA-256 hexadecimal do endpoint da própria inscrição. Não cria tarefa, não processa a fila e não envia e-mails.
+
+Abrir `/mobile` com a conta de gestor ou administrador. No Chrome Android, usar o menu para adicionar à tela inicial e escolher instalar. No iPhone, abrir no Safari, compartilhar e adicionar à Tela de Início. Manter a opção de abrir como aplicativo quando disponível. Abrir pelo ícone, entrar e ativar os avisos no fim da lista. A permissão é individual por aparelho. Usar **Sair** no aplicativo antes de trocar de conta. A expiração da sessão não cancela avisos. É preciso conexão para listar e decidir.
 
 ## Validação em homologação
 

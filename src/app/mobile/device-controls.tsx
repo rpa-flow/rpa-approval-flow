@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { deviceStatus, disableDevicePush, enableDevicePush } from "./device";
+import { deviceStatus, disableDevicePush, enableDevicePush, testDevicePush } from "./device";
 
 export default function DeviceControls() {
   const [installed, setInstalled] = useState(false);
@@ -31,6 +31,31 @@ export default function DeviceControls() {
     };
   }, []);
 
+  async function testPush() {
+    if (!status?.canTest || busy) return;
+    setBusy(true);
+    setNotice("Enviando teste…");
+    try {
+      const code = await testDevicePush();
+      if (code === 404 || code === 410) {
+        setStatus({ ...status, subscribed: false });
+        setNotice("Ative novamente os avisos neste aparelho.");
+      } else if (code === 200) {
+        setNotice("O serviço aceitou o envio. Confira as notificações deste aparelho.");
+      } else if (code === 503) {
+        setNotice("Verifique a configuração Web Push no servidor.");
+      } else if (code === 401 || code === 403) {
+        setNotice("Entre novamente com a conta SA.");
+      } else {
+        setNotice("O serviço não confirmou o envio. Verifique a configuração Web Push.");
+      }
+    } catch {
+      setNotice("Não foi possível confirmar o envio. Confira a conexão.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function toggle() {
     if (!status || busy) return;
     setBusy(true);
@@ -50,7 +75,7 @@ export default function DeviceControls() {
     }
   }
 
-  if (installed && !status?.publicKey && !status?.subscribed && !notice) return null;
+  if (installed && !status?.canTest && !status?.publicKey && !status?.subscribed && !notice) return null;
   return (
     <details className="text-sm text-[var(--muted)]">
       <summary className="cursor-pointer py-3 font-semibold text-brand">
@@ -66,6 +91,12 @@ export default function DeviceControls() {
             {busy ? "Atualizando…" : status.subscribed ? "Desativar avisos" : "Ativar avisos de novas tarefas"}
           </button>
         )}
+        {status?.canTest && status.subscribed && (
+          <button type="button" disabled={busy} onClick={testPush} className="block min-h-11 font-bold text-brand disabled:opacity-60">
+            Enviar notificação de teste
+          </button>
+        )}
+        {status?.canTest && !status.publicKey && <p>Web Push não configurado no servidor.</p>}
         <p role="status">{notice}</p>
       </div>
     </details>

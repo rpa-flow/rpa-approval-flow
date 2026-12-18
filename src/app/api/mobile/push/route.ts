@@ -1,3 +1,4 @@
+import { isSa } from "@/lib/posting-access";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -23,14 +24,14 @@ async function handle(request: Request) {
   try {
     const manager = await getSessionManager();
     if (!manager) return respond({ error: "Sessão expirada." }, 401);
-    if (manager.role !== "GESTOR") return respond({ error: "Acesso restrito aos gestores." }, 403);
+    if (manager.role !== "GESTOR" && manager.role !== "ADMIN") return respond({ error: "Acesso restrito aos responsáveis por aprovações." }, 403);
     const managerId = manager.id;
     const config = pushConfig();
     if (request.method === "GET") {
       const id = request.headers.get("x-push-id");
       const subscribed = Boolean(id && /^[a-f0-9]{64}$/.test(id) &&
         await prisma.mobileSubscription.findFirst({ where: { id, managerId }, select: { id: true } }));
-      return respond({ publicKey: config?.publicKey ?? null, subscribed });
+      return respond({ publicKey: config?.publicKey ?? null, subscribed, canTest: isSa(manager) });
     }
     if (request.headers.get("content-type")?.split(";")[0] !== "application/json" ||
         request.headers.get("sec-fetch-site") === "cross-site") {

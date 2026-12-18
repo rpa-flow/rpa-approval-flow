@@ -108,7 +108,7 @@ function Inbox({ user, children, note, setNote }: {
   const [page, setPage] = useState(1);
   const admin = user.role === "ADMIN";
   const [tab, setTab] = useState(0);
-  const labels = admin ? ["Aprovadas", "Processadas"] : ["Pendentes", "Todas"];
+  const labels = admin ? ["Minhas pendências", "Aprovadas", "Processadas"] : ["Pendentes", "Todas"];
   const [refresh, setRefresh] = useState(0);
   const [result, setResult] = useState<Listing>();
   const [notice, setNotice] = useState("");
@@ -117,7 +117,7 @@ function Inbox({ user, children, note, setNote }: {
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ page: String(page), compact: "true" });
-    if (admin) params.set("status", tab === 0 ? "APROVADO" : "PROCESSADO");
+    if (admin && tab > 0) params.set("status", tab === 1 ? "APROVADO" : "PROCESSADO");
     else params.set("myApprovals", String(tab === 0));
     if (target) params.set("invoiceId", target);
     setResult(undefined);
@@ -144,14 +144,19 @@ function Inbox({ user, children, note, setNote }: {
   return <>
     {target ? <button className="btn-secondary" onClick={() => back()}>Voltar à lista</button> :
       <div className="flex gap-2">
-        {labels.map((label, i) => <button key={label} aria-pressed={tab === i}
+        {admin ? (
+          <select aria-label="Lista de notas" className="approval-field-control min-w-0 flex-1" value={tab}
+            onChange={event => { setPage(1); setTab(Number(event.target.value)); setNotice(""); }}>
+            {labels.map((label, i) => <option key={label} value={i}>{label}</option>)}
+          </select>
+        ) : labels.map((label, i) => <button key={label} aria-pressed={tab === i}
           className={"flex-1 !px-2 " + (tab === i ? "btn-primary" : "btn-secondary")}
           onClick={() => { setPage(1); setTab(i); setNotice(""); }}>{label}</button>)}
         <button aria-label="Atualizar notas" className="btn-secondary !w-auto shrink-0" onClick={() => { setRefresh(n => n + 1); setNotice(""); }}><RefreshCw size={18} /></button>
       </div>}
     {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-emerald-900">{notice}</p>}
     {error ? <p role="alert" className="text-rose-800">{error}</p> : !result ? <p role="status">Carregando notas…</p>
-      : !result.items.length ? <p>{target ? "Nota indisponível nesta consulta." : admin ? (tab === 0 ? "Nenhuma nota aprovada." : "Nenhuma nota processada.") : tab === 0 ? "Nenhuma nota pendente." : "Nenhuma nota encontrada."}</p>
+      : !result.items.length ? <p>{target ? "Nota indisponível nesta consulta." : admin && tab > 0 ? (tab === 1 ? "Nenhuma nota aprovada." : "Nenhuma nota processada.") : tab === 0 ? "Nenhuma nota pendente." : "Nenhuma nota encontrada."}</p>
       : <ul className="divide-y rounded-xl border bg-white">{result.items.map(item =>
         <li key={item.id}><button className="flex w-full items-center justify-between gap-2 p-4 text-left" onClick={() => { setNote(item); window.scrollTo(0, 0); }}>
           <span className="min-w-0 space-y-1"><Summary note={item} /></span>
@@ -162,7 +167,7 @@ function Inbox({ user, children, note, setNote }: {
       {pagination.page} / {pagination.totalPages}
       <button className="btn-secondary" disabled={!pagination.hasNextPage} onClick={() => { setPage(pagination.page + 1); window.scrollTo(0, 0); }}>Próxima</button>
     </nav>}
-    {!admin && children}
+    {children}
   </>;
 }
 
@@ -191,7 +196,7 @@ const legacyFields: ApprovalFieldPolicy[] = ["dataPagamento", "ordemCompra", "oc
 
 function Decision({ note, user, back }: { note: Note; user: Manager; back: (message?: string) => void }) {
   const flow = note.workflowExecution;
-  const canDecide = user.role === "GESTOR";
+  const canDecide = user.role === "GESTOR" || user.role === "ADMIN";
   const active = canDecide && flow?.status === "ACTIVE" && flow.tasks.some(task => task.managerId === user.id);
   const legacy = canDecide && (!flow || flow.status === "COMPLETED") && (!note.documentType || note.documentType === "NFSE")
     && ["AGUARDANDO_APROVACAO", "DADOS_INCONSISTENTES", "RECUSADO"].includes(note.status);
