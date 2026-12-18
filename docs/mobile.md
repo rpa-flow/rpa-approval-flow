@@ -9,6 +9,8 @@
 
 ## Instalação e uso
 
+O ADMIN pode consultar a lista e os detalhes nas abas **Aprovadas** e **Processadas**. O aplicativo reserva as decisões e os avisos de atribuição ao gestor.
+
 Abrir `/mobile` com a conta de gestor. No Chrome Android, usar o menu para adicionar à tela inicial e escolher instalar. No iPhone, abrir no Safari, compartilhar e adicionar à Tela de Início. Manter a opção de abrir como aplicativo quando disponível. Abrir pelo ícone, entrar e ativar os avisos no fim da lista. A permissão é individual por aparelho. Usar **Sair** no aplicativo antes de trocar de conta. A expiração da sessão não cancela avisos. É preciso conexão para listar e decidir.
 
 ## Validação em homologação
