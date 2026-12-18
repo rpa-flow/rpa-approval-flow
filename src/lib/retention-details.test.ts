@@ -78,3 +78,12 @@ test("respects the tax combination and ignores own PIS and COFINS debits", () =>
     assert.deepEqual(getRetentionDetails(parsed, "10").items, [{ label, amount: "10.00" }]);
   }
 });
+
+test("preserves the applied ISS percentage without changing the retained amount", () => {
+  const parsed = { ...source({}), valorIssqn: "10.00" };
+  parsed.extras["NFSe.infNFSe.DPS.infDPS.valores.trib.tribMun.tpRetISSQN"] = "2";
+  const details = getRetentionDetails({ ...parsed, aliquota: "2.50" }, "10");
+  assert.equal(details.issRate, "2,50");
+  assert.deepEqual(details.items, [{ label: "ISS", amount: "10.00" }]);
+  assert.equal(getRetentionDetails(parsed, "10").issRate, undefined);
+});

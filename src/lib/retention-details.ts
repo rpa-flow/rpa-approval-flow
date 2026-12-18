@@ -2,12 +2,14 @@ export type RetentionDetails = {
   items: Array<{ label: string; amount: string }>;
   socialSource?: "description" | "grouped";
   nonWithheldIss?: string;
+  issRate?: string;
   status: "complete" | "partial" | "unavailable";
 };
 
 type ParsedRetentionSource = {
   descricaoServico?: string;
   valorIssqn?: string;
+  aliquota?: string;
   extras: Record<string, string>;
   documentDetail: { layout: string };
 };
@@ -45,7 +47,7 @@ export function getRetentionDetails(
   total: string | null | undefined
 ): RetentionDetails {
   const items: RetentionDetails["items"] = [];
-  const info: Pick<RetentionDetails, "socialSource" | "nonWithheldIss"> = {};
+  const info: Pick<RetentionDetails, "socialSource" | "nonWithheldIss" | "issRate"> = {};
   let identifiedCents = 0;
   if (parsed?.documentDetail.layout === "NACIONAL") {
     const prefix = "NFSe.infNFSe.DPS.infDPS.valores.trib.tribFed.";
@@ -59,6 +61,8 @@ export function getRetentionDetails(
     if (issFlag === "2" || issFlag === "3") record("ISS", cents(parsed.valorIssqn));
 
     const iss = cents(parsed.valorIssqn);
+    const rate = parsed.aliquota?.trim();
+    if (iss && rate && /^\d+(?:[.,]\d+)?$/.test(rate)) info.issRate = rate.replace(".", ",");
     if (issFlag === "1" && iss) info.nonWithheldIss = (iss / 100).toFixed(2);
 
     const add = (label: string, field: string, fallback?: string) => {
