@@ -76,10 +76,10 @@ export default function MobileApp({ children }: { children: ReactNode }) {
   }
 
   return <main className="mx-auto min-h-screen max-w-xl space-y-5 break-words px-4 py-6 text-on-surface">
-    <header className="flex items-center justify-between gap-3">
+    <header className="flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0"><h1 className="text-2xl font-bold text-primary">Aprovações</h1>
         {user && <p className="text-sm text-slate-600">{user.nome}</p>}</div>
-      {user && <button className="btn-secondary" disabled={busy} onClick={() => void authenticate()}>Sair</button>}
+      {user && <button className="btn-secondary !w-auto shrink-0" disabled={busy} onClick={() => void authenticate()}>Sair</button>}
     </header>
     {error && <p role="alert" className="text-rose-800">{error}</p>}
     {!user ? <form className="space-y-5 rounded-xl border bg-white p-5" onSubmit={e => {
@@ -89,7 +89,7 @@ export default function MobileApp({ children }: { children: ReactNode }) {
       <label className="approval-field">E-mail<input className="approval-field-control" name="email" autoComplete="username" type="email" required /></label>
       <label className="approval-field">Senha<input className="approval-field-control" type="password" autoComplete="current-password" name="senha" required /></label>
       <button disabled={busy} className="btn-primary w-full">{busy ? "Verificando…" : "Entrar"}</button>
-    </form> : user.role !== "GESTOR" ? <p>Área exclusiva para gestores. Use o site completo para os demais perfis.</p>
+    </form> : user.role !== "GESTOR" && user.role !== "ADMIN" ? <p>Use o site completo para acessar sua conta.</p>
       : <Inbox user={user}>{children}</Inbox>}
   </main>;
 }
@@ -97,7 +97,9 @@ export default function MobileApp({ children }: { children: ReactNode }) {
 function Inbox({ user, children }: { user: Manager; children: ReactNode }) {
   const [target, setTarget] = useState(() => new URLSearchParams(window.location.search).get("invoiceId"));
   const [page, setPage] = useState(1);
-  const [pending, setPending] = useState(true);
+  const admin = user.role === "ADMIN";
+  const [tab, setTab] = useState(0);
+  const labels = admin ? ["Aprovadas", "Processadas"] : ["Pendentes", "Todas"];
   const [refresh, setRefresh] = useState(0);
   const [result, setResult] = useState<Listing>();
   const [note, setNote] = useState<Note>();
@@ -106,7 +108,9 @@ function Inbox({ user, children }: { user: Manager; children: ReactNode }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams({ myApprovals: String(pending), page: String(page), compact: "true" });
+    const params = new URLSearchParams({ page: String(page), compact: "true" });
+    if (admin) params.set("status", tab === 0 ? "APROVADO" : "PROCESSADO");
+    else params.set("myApprovals", String(tab === 0));
     if (target) params.set("invoiceId", target);
     setResult(undefined);
     setError("");
@@ -116,7 +120,7 @@ function Inbox({ user, children }: { user: Manager; children: ReactNode }) {
       if (target) setNote(data.items.find(item => item.id === target));
     }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
-  }, [target, page, pending, refresh]);
+  }, [target, page, admin, tab, refresh]);
 
   function back(message = "") {
     if (target) window.history.replaceState(window.history.state, "", "/mobile");
@@ -132,25 +136,25 @@ function Inbox({ user, children }: { user: Manager; children: ReactNode }) {
   return <>
     {target ? <button className="btn-secondary" onClick={() => back()}>Voltar à lista</button> :
       <div className="flex gap-2">
-        {["Pendentes", "Todas"].map((label, i) => <button key={label} aria-pressed={pending === !i}
-          className={"flex-1 " + (pending === !i ? "btn-primary" : "btn-secondary")}
-          onClick={() => { setPage(1); setPending(!i); setNotice(""); }}>{label}</button>)}
-        <button aria-label="Atualizar notas" className="btn-secondary" onClick={() => { setRefresh(n => n + 1); setNotice(""); }}><RefreshCw size={18} /></button>
+        {labels.map((label, i) => <button key={label} aria-pressed={tab === i}
+          className={"flex-1 !px-2 " + (tab === i ? "btn-primary" : "btn-secondary")}
+          onClick={() => { setPage(1); setTab(i); setNotice(""); }}>{label}</button>)}
+        <button aria-label="Atualizar notas" className="btn-secondary !w-auto shrink-0" onClick={() => { setRefresh(n => n + 1); setNotice(""); }}><RefreshCw size={18} /></button>
       </div>}
     {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-emerald-900">{notice}</p>}
     {error ? <p role="alert" className="text-rose-800">{error}</p> : !result ? <p role="status">Carregando notas…</p>
-      : !result.items.length ? <p>{target ? "Esta tarefa não está mais disponível para você." : pending ? "Nenhuma nota pendente." : "Nenhuma nota encontrada."}</p>
+      : !result.items.length ? <p>{target ? "Nota indisponível nesta consulta." : admin ? (tab === 0 ? "Nenhuma nota aprovada." : "Nenhuma nota processada.") : tab === 0 ? "Nenhuma nota pendente." : "Nenhuma nota encontrada."}</p>
       : <ul className="divide-y rounded-xl border bg-white">{result.items.map(item =>
         <li key={item.id}><button className="flex w-full items-center justify-between gap-2 p-4 text-left" onClick={() => { setNote(item); window.scrollTo(0, 0); }}>
           <span className="min-w-0 space-y-1"><Summary note={item} /></span>
           <span className="shrink-0 text-2xl text-primary" aria-hidden>›</span>
         </button></li>)}</ul>}
-    {pagination && pagination.totalPages > 1 && <nav className="flex items-center justify-between">
+    {pagination && pagination.totalPages > 1 && <nav className="flex flex-wrap items-center justify-between gap-2 [&>button]:w-auto">
       <button className="btn-secondary" disabled={!pagination.hasPreviousPage} onClick={() => { setPage(pagination.page - 1); window.scrollTo(0, 0); }}>Anterior</button>
       {pagination.page} / {pagination.totalPages}
       <button className="btn-secondary" disabled={!pagination.hasNextPage} onClick={() => { setPage(pagination.page + 1); window.scrollTo(0, 0); }}>Próxima</button>
     </nav>}
-    {children}
+    {!admin && children}
   </>;
 }
 
@@ -179,8 +183,9 @@ const legacyFields: ApprovalFieldPolicy[] = ["dataPagamento", "ordemCompra", "oc
 
 function Decision({ note, user, back }: { note: Note; user: Manager; back: (message?: string) => void }) {
   const flow = note.workflowExecution;
-  const active = flow?.status === "ACTIVE" && flow.tasks.some(task => task.managerId === user.id);
-  const legacy = (!flow || flow.status === "COMPLETED") && (!note.documentType || note.documentType === "NFSE")
+  const canDecide = user.role === "GESTOR";
+  const active = canDecide && flow?.status === "ACTIVE" && flow.tasks.some(task => task.managerId === user.id);
+  const legacy = canDecide && (!flow || flow.status === "COMPLETED") && (!note.documentType || note.documentType === "NFSE")
     && ["AGUARDANDO_APROVACAO", "DADOS_INCONSISTENTES", "RECUSADO"].includes(note.status);
   const [context, setContext] = useState<Context>();
   const groups = context?.currentStep.nextGroupSelection;
@@ -263,7 +268,7 @@ function Decision({ note, user, back }: { note: Note; user: Manager; back: (mess
         })}
       </dl>
     </article>
-    {note.statusProcessamento === "ERRO" && <p role="alert" className="text-rose-800">Erro no processamento. Revise os dados antes de aprovar.</p>}
+    {note.statusProcessamento === "ERRO" && <p role="alert" className="text-rose-800">Erro no processamento.{canDecide && " Revise os dados antes de aprovar."}</p>}
     {active && !context && !error && <p role="status">Carregando aprovação…</p>}
     {error && !context && !legacy && <p role="alert" className="text-rose-800">{error}</p>}
     {(legacy || context) && (!note.adminReview || note.adminReview.status === "LIBERADA") &&
