@@ -22,11 +22,13 @@ async function subscriptionHeaders() {
 
 export async function testDevicePush() {
   const headers = await subscriptionHeaders();
-  if (!headers.has("x-push-id")) return 404;
+  if (!headers.has("x-push-id")) return { code: 404, message: "" };
   const result = await fetch("/api/mobile/push/test", {
     method: "POST", headers, signal: AbortSignal.timeout(8000)
   });
-  return result.status;
+  const body = await result.json().catch(() => null);
+  const message = typeof body?.error === "string" ? body.error : "";
+  return { code: result.status, message, accepted: result.ok && body?.accepted === true };
 }
 
 export async function deviceStatus() {

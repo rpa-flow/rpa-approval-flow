@@ -36,18 +36,16 @@ export default function DeviceControls() {
     setBusy(true);
     setNotice("Enviando teste…");
     try {
-      const code = await testDevicePush();
+      const { code, message, accepted } = await testDevicePush();
       if (code === 404 || code === 410) {
         setStatus({ ...status, subscribed: false });
         setNotice("Ative novamente os avisos neste aparelho.");
-      } else if (code === 200) {
+      } else if (accepted) {
         setNotice("O serviço aceitou o envio. Confira as notificações deste aparelho.");
-      } else if (code === 503) {
-        setNotice("Verifique a configuração Web Push no servidor.");
       } else if (code === 401 || code === 403) {
         setNotice("Entre novamente com a conta SA.");
       } else {
-        setNotice("O serviço não confirmou o envio. Verifique a configuração Web Push.");
+        setNotice((message || "Resposta inesperada no teste de push.") + " (Teste HTTP " + code + ")");
       }
     } catch {
       setNotice("Não foi possível confirmar o envio. Confira a conexão.");
