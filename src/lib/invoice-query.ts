@@ -40,6 +40,8 @@ export function buildInvoiceWhere(manager: SessionManager, searchParams: URLSear
             ...(globalTypes.includes("NFSE") ? [{ documentType: null }] : [])
           ] };
   const filters: Prisma.InvoiceWhereInput[] = [scopeWhere];
+  const invoiceId = searchParams.get("invoiceId");
+  if (invoiceId) filters.push({ id: invoiceId });
 
   // Durante um workflow ativo, a nota aparece apenas para quem possui uma
   // tarefa pendente no momento. O vínculo permanente com o fornecedor segue

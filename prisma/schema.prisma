@@ -202,7 +202,19 @@ model Manager {
   passwordResetTokens PasswordResetToken[]
   workflowSteps ApprovalWorkflowStepManager[]
   workflowTasks InvoiceWorkflowTask[]
+  mobileSubscriptions MobileSubscription[]
   approvalGroupMemberships ApprovalGroupMember[]
+}
+
+model MobileSubscription {
+  id String @id
+  managerId String
+  endpoint String
+  p256dh String
+  auth String
+  updatedAt DateTime @updatedAt
+  manager Manager @relation(fields: [managerId], references: [id], onDelete: Cascade)
+  @@index([managerId])
 }
 
 model ApprovalGroup {
@@ -740,6 +752,8 @@ model InvoiceWorkflowTask {
   manager        Manager @relation(fields: [managerId], references: [id], onDelete: Restrict)
   assignmentGroup ApprovalGroup? @relation(fields: [assignmentGroupId], references: [id], onDelete: Restrict)
   notifications  WorkflowNotification[]
+  pushPending Boolean @default(false)
+  @@index([pushPending, assignedAt])
   @@unique([executionId, stepId, managerId])
   @@index([managerId, completedAt])
   @@index([assignmentGroupId, completedAt])

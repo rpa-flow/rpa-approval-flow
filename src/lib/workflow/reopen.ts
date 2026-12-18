@@ -12,7 +12,7 @@ export async function reopenInconsistentWorkflow(tx: Prisma.TransactionClient, e
   const where = { executionId: execution.id, stepId: last.stepId };
   const tasks = await tx.invoiceWorkflowTask.findMany({ where, select: { id: true, managerEmail: true } });
   const revision = execution.revision + 1;
-  await tx.invoiceWorkflowTask.updateMany({ where, data: { completedAt: null, assignedAt: new Date() } });
+  await tx.invoiceWorkflowTask.updateMany({ where, data: { completedAt: null, assignedAt: new Date(), pushPending: Boolean(process.env.WEB_PUSH_PRIVATE_KEY) } });
   await tx.invoiceWorkflow.update({ where: { id: execution.id }, data: { status: "ACTIVE", completedAt: null, revision } });
   for (const task of tasks) {
     await tx.workflowNotification.create({ data: {

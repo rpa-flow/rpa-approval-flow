@@ -47,7 +47,7 @@ export async function createWorkflowStepAssignments(tx: Prisma.TransactionClient
   assignmentRevision?: number;
 }) {
   return Promise.all(input.assignees.map(async (assignee) => {
-    const taskData = { managerName: assignee.nome, managerEmail: assignee.email, assignedAt: new Date(), completedAt: null, revokedAt: null, assignmentGroupId: input.assignmentGroup?.id ?? null, assignmentGroupName: input.assignmentGroup?.name ?? null };
+    const taskData = { pushPending: Boolean(process.env.WEB_PUSH_PRIVATE_KEY), managerName: assignee.nome, managerEmail: assignee.email, assignedAt: new Date(), completedAt: null, revokedAt: null, assignmentGroupId: input.assignmentGroup?.id ?? null, assignmentGroupName: input.assignmentGroup?.name ?? null };
     const task = input.assignmentGroup
       ? await tx.invoiceWorkflowTask.upsert({
           where: { executionId_stepId_managerId: { executionId: input.executionId, stepId: input.stepId, managerId: assignee.id } },

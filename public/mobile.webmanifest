@@ -1,0 +1,15 @@
+{
+  "id": "/mobile",
+  "name": "Minas • Aprovação de notas",
+  "short_name": "Aprovações",
+  "lang": "pt-BR",
+  "start_url": "/mobile",
+  "scope": "/mobile",
+  "display": "standalone",
+  "theme_color": "#2b3a7e",
+  "background_color": "#f8f9ff",
+  "icons": [
+    { "src": "/mobile-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/mobile-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
