@@ -1,5 +1,8 @@
 "use client";
 
+import { ApprovalAlert } from "@/app/components/approval-alert";
+import { validateApproval, validateDirectApproval } from "@/lib/approval-validation";
+import { submitApproval } from "@/lib/approval-request";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { RetentionHint } from "@/components/retention-hint";
 import type { RetentionDetails } from "@/lib/retention-details";
@@ -13,7 +16,7 @@ import { FiscalDocumentDetails, type FiscalDocumentDetailsProps } from "@/app/co
 import { DOCUMENT_TYPE_LABEL, FISCAL_STATUS_LABEL, REVIEW_STATUS_LABEL, WORKFLOW_STATUS_LABEL, formatFiscalDecimal } from "@/app/components/fiscal-document-labels";
 import { FiscalReviewActions, saveFiscalXml, type FiscalVersion } from "@/app/components/fiscal-review-actions";
 import type { ParsedGoodsOrFreight, ProtocolStatus } from "@/lib/fiscal-document-parser";
-import { workflowFields, type DocumentType } from "@/lib/workflow/field-catalog";
+import { type DocumentType } from "@/lib/workflow/field-catalog";
 
 type Me = { manager: { nome: string; email: string; role: "ADMIN" | "GESTOR" | "FORNECEDOR" } };
 import { InvoiceCommunication } from "@/app/components/invoice-communication";
@@ -391,23 +394,13 @@ export default function NotaDetalhePage() {
       await concluirAprovacaoDaEtapa();
       return;
     }
-    if (!invoice || !evaluation.rating || !evaluation.qualifica || !evaluation.riskLevel) {
-      setApprovalError("Preencha a pontuação, o campo Qualifica, a classificação de risco e a data de pagamento para aprovar a nota.");
-      return;
-    }
-
-    if (!paymentDate) {
-      setApprovalError("Informe a data de pagamento para aprovar a nota.");
-      return;
-    }
-
-    if (paymentDate < minimumPaymentDate()) {
-      setApprovalError(`A data de pagamento deve ser a partir de ${minimumPaymentDate().split("-").reverse().join("/")}.`);
-      return;
-    }
-
-    if (!installmentCount || Number(installmentCount) < 1) {
-      setApprovalError("Informe um número de parcelas maior ou igual a 1.");
+    if (!invoice) return;
+    const problem = validateDirectApproval("detalhe", evaluation, {
+      dataPagamento: paymentDate, numeroParcelas: installmentCount,
+      ordemCompra: purchaseOrder, ocContrato: contractPurchaseOrder
+    });
+    if (problem) {
+      setApprovalError(problem);
       return;
     }
 
@@ -415,7 +408,7 @@ export default function NotaDetalhePage() {
     setApprovalError("");
 
     try {
-      const res = await fetch(`/api/notas/${invoice.id}`, {
+      await submitApproval(`/api/notas/${invoice.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -431,13 +424,7 @@ export default function NotaDetalhePage() {
             qualifica: evaluation.qualifica
           }
         })
-      });
-
-      if (!res.ok) {
-        const error = await res.json().catch(() => null);
-        setApprovalError(error?.error ?? "Não foi possível aprovar a nota. Confira os campos obrigatórios e tente novamente.");
-        return;
-      }
+      }, "detalhe");
 
       setMessageType("success");
       setMessage("Nota aprovada com sucesso.");
@@ -448,8 +435,8 @@ export default function NotaDetalhePage() {
       setContractPurchaseOrder("");
       setInstallmentCount("1");
       await loadData();
-    } catch {
-      setApprovalError("Não foi possível comunicar com o servidor para aprovar a nota. Recarregue a página e tente novamente.");
+    } catch (error) {
+      setApprovalError(error instanceof Error ? error.message : "Confira o histórico da nota antes de tentar novamente.");
     } finally {
       setIsApproving(false);
     }
@@ -457,38 +444,18 @@ export default function NotaDetalhePage() {
 
   async function concluirAprovacaoDaEtapa() {
     if (!approvalInfo?.canComplete || !approvalInfo.currentStep || !stepOperationKey) return;
-    if (approvalInfo.currentStep.nextGroupSelection?.required && !nextGroupId) { setApprovalError("Escolha o grupo que receberá a próxima etapa."); return; }
-    if (approvalInfo.currentStep.nextGroupSelection?.required && !approvalInfo.currentStep.nextGroupSelection.options.length) { setApprovalError("Não há grupo ativo com membros elegíveis. Solicite ao administrador que ajuste o grupo e sincronize os gestores."); return; }
     const policies = approvalInfo.currentStep.fields.filter((policy) => policy.mode === "EDITABLE");
     const getValue = (key: string) => stepApprovalValues[key] ?? "";
-    for (const policy of policies) {
-      if (policy.fieldKey === "serviceEvaluation") continue;
-      if (policy.required && !getValue(policy.fieldKey).trim()) {
-        const label = workflowFields(invoice?.documentType ?? "NFSE").find((field) => field.key === policy.fieldKey)?.label ?? policy.fieldKey;
-        setApprovalError(`Preencha o campo obrigatório: ${label}.`);
-        return;
-      }
-    }
-    const paymentDateKey = getValue("dataPagamento").slice(0, 10);
-    if (policies.some((policy) => policy.fieldKey === "dataPagamento") && paymentDateKey && paymentDateKey < minimumPaymentDate()) {
-      setApprovalError(`A data de pagamento deve ser a partir de ${minimumPaymentDate().split("-").reverse().join("/")}.`);
+    const problem = validateApproval({
+      screen: "detalhe", flow: "etapa", documentType: invoice?.documentType,
+      policies, getValue, evaluation, requiresOrder: approvalInfo.currentStep.requiresPurchaseOrder,
+      groups: approvalInfo.currentStep.nextGroupSelection, nextGroupId
+    });
+    if (problem) {
+      setApprovalError(problem);
       return;
     }
-    const installmentCountValue = getValue("numeroParcelas").trim();
-    if (policies.some((policy) => policy.fieldKey === "numeroParcelas") && installmentCountValue && (!Number.isInteger(Number(installmentCountValue)) || Number(installmentCountValue) < 1)) {
-      setApprovalError("O número de parcelas deve ser um inteiro maior ou igual a 1.");
-      return;
-    }
-    const evaluationPolicy = policies.find((policy) => policy.fieldKey === "serviceEvaluation");
     const evaluationComplete = Boolean(evaluation.rating && evaluation.riskLevel);
-    if (evaluationPolicy?.required && !evaluationComplete) {
-      setApprovalError("Complete a avaliação do serviço com pontuação e classificação de risco.");
-      return;
-    }
-    if (approvalInfo.currentStep.requiresPurchaseOrder && !getValue("ordemCompra").trim() && !getValue("ocContrato").trim()) {
-      setApprovalError("Informe a ordem de compra ou o contrato para continuar.");
-      return;
-    }
     const fields: Record<string, unknown> = {};
     for (const policy of policies) {
       if (policy.fieldKey === "serviceEvaluation") {
@@ -503,9 +470,7 @@ export default function NotaDetalhePage() {
     setIsApproving(true);
     setApprovalError("");
     try {
-      const response = await fetch(`/api/notas/${invoice?.id}/workflow/complete`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ executionId: approvalInfo.execution.id, revision: approvalInfo.execution.revision, idempotencyKey: stepOperationKey, ...(approvalInfo.currentStep.nextGroupSelection?.required ? { nextGroupId } : {}), fields }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(String(result.error || "Não foi possível concluir esta aprovação.").replace(/workflow/gi, "aprovação"));
+      const result = await submitApproval(`/api/notas/${invoice?.id}/workflow/complete`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ executionId: approvalInfo.execution.id, revision: approvalInfo.execution.revision, idempotencyKey: stepOperationKey, ...(approvalInfo.currentStep.nextGroupSelection?.required ? { nextGroupId } : {}), fields }) }, "detalhe");
       setMessageType("success");
       setMessage(result.completed ? "Aprovação concluída." : "Aprovação registrada. A nota seguirá para a próxima etapa.");
       setIsApprovalModalOpen(false);
@@ -727,7 +692,7 @@ export default function NotaDetalhePage() {
       <section role="dialog" aria-modal="true" aria-labelledby="detail-approval-modal-title" className="fixed inset-x-2 top-4 z-50 mx-auto max-h-[calc(100svh-2rem)] w-auto max-w-2xl overflow-y-auto rounded-md bg-surface-container-lowest p-4 shadow-elevated sm:inset-x-0 sm:top-8 sm:w-[92vw] sm:p-6">
         <div className="section-header"><div><h3 id="detail-approval-modal-title" className="section-title">Confirmar aprovação</h3><p className="section-description">Nota {invoice.numeroNota} • fornecedor {invoice.fornecedor?.nome ?? "Fornecedor pendente"}</p></div><span className="badge badge-blue">Aprovação</span></div>
         {invoice.statusProcessamento === "ERRO" && <div className="mt-4 rounded-md border-2 border-rose-300 bg-rose-50 p-4 text-sm text-rose-950 shadow-sm" role="alert"><p className="font-bold">⚠ Esta nota apresentou erro no processamento</p><p className="mt-1">Revise a causa antes de reaprovar: {invoice.observacaoValidacao || "consulte o histórico da nota para identificar o erro."}</p></div>}
-        {approvalError && <div className="mt-4 rounded-md border border-rose-300 bg-rose-50 p-3 text-sm font-medium text-rose-950" role="alert">{approvalError}</div>}
+        <ApprovalAlert message={approvalError} />
         {isLoadingStepApproval ? <p role="status" className="mt-4 rounded border border-slate-200 bg-slate-50 p-4 text-sm">Carregando os campos desta aprovação…</p> : hasOpenApproval && approvalInfo?.currentStep ? <div className="mt-5 space-y-3"><p className="text-sm text-slate-600">Preencha os campos editáveis desta aprovação.</p>{approvalInfo.currentStep.nextGroupSelection?.required && <label className="approval-field"><span className="approval-field-label">Grupo que receberá {approvalInfo.currentStep.nextGroupSelection.nextStepName}</span><select className="approval-field-control" value={nextGroupId} onChange={(event) => setNextGroupId(event.target.value)} required><option value="">Selecione um grupo</option>{approvalInfo.currentStep.nextGroupSelection.options.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select>{!approvalInfo.currentStep.nextGroupSelection.options.length && <span role="status" className="text-xs text-amber-800">Sem grupos disponíveis. O administrador precisa ajustar a composição e sincronizar os gestores.</span>}</label>}<WorkflowApprovalFields documentType={invoice.documentType} policies={approvalInfo.currentStep.fields} values={stepApprovalValues} onValueChange={(key, value) => setStepApprovalValues((current) => ({ ...current, [key]: value }))} evaluation={evaluation} onEvaluationChange={(update) => setEvaluation((current) => ({ ...current, ...update }))} />{approvalInfo.currentStep.requiresPurchaseOrder && <p className="text-xs text-slate-600">Informe uma ordem de compra ou de contrato.</p>}</div> : <div className="mt-5 space-y-4">
           <div role="group" aria-labelledby="detail-rating-label" aria-describedby="detail-rating-scale"><p id="detail-rating-label" className="mb-2 text-sm font-semibold text-slate-800">Pontuação do serviço</p><div className="grid grid-cols-5 gap-2">{[1, 2, 3, 4, 5].map((rate) => { const description = getRatingLabel(rate); return <button key={rate} type="button" aria-label={`${rate} - ${description}`} title={`${rate} - ${description}`} className={`rounded-md border p-3 text-center text-sm font-bold transition ${evaluation.rating === rate ? "border-blue-500 bg-blue-50 text-blue-900 shadow-sm" : "border-slate-200 !bg-white !text-slate-700 hover:!bg-slate-50"}`} onClick={() => setEvaluation((prev) => ({ ...prev, rating: rate as 1 | 2 | 3 | 4 | 5 }))}>{rate}</button>; })}</div><div className="mt-2"><RatingScaleHint id="detail-rating-scale" /></div></div>
           <div className="grid gap-3 sm:grid-cols-2"><label className="approval-field"><span className="approval-field-label">Qualifica?</span><select className="approval-field-control" aria-describedby="detail-qualifica-help" value={evaluation.qualifica} onChange={(event) => setEvaluation((prev) => ({ ...prev, qualifica: event.target.value as "SIM" | "NAO" }))}><option value="">Selecione</option><option value="SIM">Sim</option><option value="NAO">Não</option></select><QualificaHelpText id="detail-qualifica-help" /></label><label className="approval-field"><span className="approval-field-label">Classificação de risco</span><select className="approval-field-control" value={evaluation.riskLevel} onChange={(event) => setEvaluation((prev) => ({ ...prev, riskLevel: event.target.value as RiskLevel }))}><option value="">Selecione</option><option value="BAIXO">Baixo</option><option value="MEDIO">Médio</option><option value="ALTO">Alto</option></select></label></div>

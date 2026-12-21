@@ -1,3 +1,4 @@
+import { invalidApproval, withApprovalDiagnostics } from "@/lib/approval-response";
 import { createHash } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
@@ -20,35 +21,39 @@ const fieldsSchema = z.object({
 const bodySchema = z.object({ executionId: z.string().min(1).optional(), revision: z.number().int().positive(), idempotencyKey: z.string().min(1).max(120), nextGroupId: z.string().min(1).optional(), fields: fieldsSchema }).strict();
 
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+  return withApprovalDiagnostics("etapa", () => handlePOST(request, { params }));
+}
+
+async function handlePOST(request: NextRequest, { params }: { params: { id: string } }) {
   const manager = await getSessionManager();
   if (!manager) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
   let body: unknown;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "JSON inválido." }, { status: 400 }); }
   const parsed = bodySchema.safeParse(body);
-  if (!parsed.success) return NextResponse.json({ error: "Dados inválidos.", details: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success) return invalidApproval(parsed.error);
   const input = parsed.data;
   const payloadHash = createHash("sha256").update(JSON.stringify(input.nextGroupId === undefined ? { revision: input.revision, fields: input.fields } : { revision: input.revision, fields: input.fields, nextGroupId: input.nextGroupId })).digest("hex");
-  try {
+  {
     const outcome = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${params.id} FOR UPDATE`;
       const invoice = await tx.invoice.findUnique({ where: { id: params.id }, include: { adminReview: true, serviceEvaluation: true, workflowExecution: { include: { tasks: { where: { completedAt: null }, include: { step: { include: { fields: true, allowedNextGroups: { include: { group: true } } } } } }, version: { include: { steps: { orderBy: { position: "asc" }, include: { responsibleManagers: { include: { manager: true } } } } } } } } } });
-      if (!invoice?.workflowExecution) return { code: 404, error: "Workflow não encontrado." };
+      if (!invoice?.workflowExecution) return { code: 404, reason: "SEM_FLUXO", error: "Workflow não encontrado." };
       const execution = invoice.workflowExecution;
       const fiscal = invoice.documentType === "NFE" || invoice.documentType === "CTE";
       const needsCycleId = fiscal || (!input.executionId && await tx.invoiceWorkflow.count({ where: { invoiceId: invoice.id } }) > 1);
-      if ((needsCycleId || input.executionId) && input.executionId !== execution.id) return { code: 409, error: "O ciclo mudou. Atualize a nota." };
+      if ((needsCycleId || input.executionId) && input.executionId !== execution.id) return { code: 409, reason: "CICLO_ALTERADO", error: "O ciclo mudou. Atualize a nota." };
       const previous = await tx.workflowCommand.findUnique({ where: { executionId_idempotencyKey: { executionId: execution.id, idempotencyKey: input.idempotencyKey } } });
       if (previous) {
-        if (previous.actorId !== manager.id || previous.payloadHash !== payloadHash || previous.action !== "COMPLETE") return { code: 409, error: "Chave de operação já usada com outros dados." };
+        if (previous.actorId !== manager.id || previous.payloadHash !== payloadHash || previous.action !== "COMPLETE") return { code: 409, reason: "OPERACAO_REUTILIZADA", error: "Chave de operação já usada com outros dados." };
         return { code: 200, result: previous.result };
       }
-      if (execution.status !== "ACTIVE" || execution.revision !== input.revision || !execution.tasks.length) return { code: 409, error: "A etapa mudou. Atualize a nota." };
+      if (execution.status !== "ACTIVE" || execution.revision !== input.revision || !execution.tasks.length) return { code: 409, reason: "ETAPA_ALTERADA", error: "A etapa mudou. Atualize a nota." };
       const task = execution.tasks.find((candidate) => candidate.managerId === manager.id);
-      if (!task || !manager.ativo || manager.role === "FORNECEDOR" || execution.tasks.some((candidate) => candidate.stepId !== task.stepId)) return { code: 403, error: "Somente um responsável atual pode concluir esta etapa." };
-      if (invoice.adminReview && invoice.adminReview.status !== "LIBERADA") return { code: 409, error: "Nota retida para revisão administrativa." };
+      if (!task || !manager.ativo || manager.role === "FORNECEDOR" || execution.tasks.some((candidate) => candidate.stepId !== task.stepId)) return { code: 403, reason: "RESPONSAVEL", error: "Somente um responsável atual pode concluir esta etapa." };
+      if (invoice.adminReview && invoice.adminReview.status !== "LIBERADA") return { code: 409, reason: "REVISAO_ADMIN", error: "Nota retida para revisão administrativa." };
       if (fiscal) {
         const problem = await fiscalWorkflowProblem(tx, invoice.id);
-        if (problem) return { code: 409, error: problem };
+        if (problem) return { code: 409, reason: "FISCAL", error: problem };
       }
       const lastStep = execution.version.steps[execution.version.steps.length - 1];
       const isReopenedInconsistentLastStep = invoice.status === "DADOS_INCONSISTENTES"
@@ -56,9 +61,9 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
         && invoice.statusProcessamento === "ERRO"
         && task.stepId === lastStep?.id;
       const isPendingApproval = invoice.status === "AGUARDANDO_APROVACAO" && !invoice.processada && invoice.statusProcessamento === "PENDENTE";
-      if (!isPendingApproval && !isReopenedInconsistentLastStep) return { code: 409, error: "A situação da nota não permite concluir a etapa." };
+      if (!isPendingApproval && !isReopenedInconsistentLastStep) return { code: 409, reason: "SITUACAO", error: "A situação da nota não permite concluir a etapa." };
       const policies = new Map(task.step.fields.map((field) => [field.fieldKey, field]));
-      for (const key of Object.keys(input.fields)) if (policies.get(key)?.mode !== "EDITABLE") return { code: 403, error: `O campo ${key} não pode ser alterado nesta etapa.` };
+      for (const key of Object.keys(input.fields)) if (policies.get(key)?.mode !== "EDITABLE") return { code: 403, reason: "CAMPO_BLOQUEADO", error: `O campo ${key} não pode ser alterado nesta etapa.` };
       const data: Prisma.InvoiceUpdateInput = {};
       const { serviceEvaluation, dataPagamento, ...otherFields } = input.fields;
       Object.assign(data, otherFields);
@@ -66,28 +71,28 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       const values = { ...invoice, ...otherFields, dataPagamento: data.dataPagamento === undefined ? invoice.dataPagamento : data.dataPagamento as Date | null };
       for (const field of task.step.fields.filter((item) => item.required)) {
         const value = field.fieldKey === "serviceEvaluation" ? serviceEvaluation : values[field.fieldKey as keyof typeof values];
-        if (value === null || value === undefined || value === "") return { code: 400, error: `Preencha o campo obrigatório: ${field.fieldKey}.` };
+        if (value === null || value === undefined || value === "") return { code: 400, reason: "CAMPO_OBRIGATORIO", error: `Preencha o campo obrigatório: ${field.fieldKey}.` };
       }
-      if (task.step.requiresPurchaseOrder && !values.ordemCompra?.trim() && !values.ocContrato?.trim()) return { code: 400, error: "Informe ordem de compra ou contrato." };
+      if (task.step.requiresPurchaseOrder && !values.ordemCompra?.trim() && !values.ocContrato?.trim()) return { code: 400, reason: "ORDEM", error: "Informe ordem de compra ou contrato." };
       const next = execution.version.steps.find((step) => step.position > task.step.position);
       const allowedGroups = task.step.allowedNextGroups;
-      if (allowedGroups.length && (!input.nextGroupId || !allowedGroups.some(({ group }) => group.id === input.nextGroupId && group.active))) return { code: 400, error: "Escolha um grupo ativo permitido para a próxima etapa." };
-      if (!allowedGroups.length && input.nextGroupId) return { code: 400, error: "Esta etapa não permite escolher grupo para o próximo encaminhamento." };
+      if (allowedGroups.length && (!input.nextGroupId || !allowedGroups.some(({ group }) => group.id === input.nextGroupId && group.active))) return { code: 400, reason: "GRUPO_OBRIGATORIO", error: "Escolha um grupo ativo permitido para a próxima etapa." };
+      if (!allowedGroups.length && input.nextGroupId) return { code: 400, reason: "GRUPO_INDEVIDO", error: "Esta etapa não permite escolher grupo para o próximo encaminhamento." };
       const chosenGroup = input.nextGroupId ? allowedGroups.find(({ group }) => group.id === input.nextGroupId)?.group : null;
       if (chosenGroup) await tx.$queryRaw`SELECT id FROM "ApprovalGroup" WHERE id = ${chosenGroup.id} FOR UPDATE`;
       const groupResolution = chosenGroup ? await resolveGroupAssignees(tx, chosenGroup.id) : null;
       const nextAssignees = !next ? [] : groupResolution ? groupResolution.assignees : await resolveStepAssignees(tx, next, invoice.fornecedorId);
-      if (next && !nextAssignees.length) return { code: 409, error: groupResolution ? `O grupo ${groupResolution.group?.name ?? "selecionado"} não tem membros ativos elegíveis.` : `A próxima etapa (${next.name}) não tem responsáveis ativos para este fornecedor.` };
+      if (next && !nextAssignees.length) return { code: 409, reason: "SEM_RESPONSAVEIS", error: groupResolution ? `O grupo ${groupResolution.group?.name ?? "selecionado"} não tem membros ativos elegíveis.` : `A próxima etapa (${next.name}) não tem responsáveis ativos para este fornecedor.` };
       const now = new Date();
       if (!next && !fiscal) {
-        if (!values.ordemCompra?.trim() && !values.ocContrato?.trim()) return { code: 400, error: "Informe ordem de compra ou contrato." };
-        if (!values.dataPagamento || !isPaymentDateKeyAllowed(utcDateKey(values.dataPagamento), now)) return { code: 400, error: "A data de pagamento não é válida para a aprovação final." };
-        if (!serviceEvaluation && !invoice.serviceEvaluation) return { code: 400, error: "A avaliação do serviço é obrigatória." };
+        if (!values.ordemCompra?.trim() && !values.ocContrato?.trim()) return { code: 400, reason: "ORDEM", error: "Informe ordem de compra ou contrato." };
+        if (!values.dataPagamento || !isPaymentDateKeyAllowed(utcDateKey(values.dataPagamento), now)) return { code: 400, reason: "DATA_PAGAMENTO", error: "A data de pagamento não é válida para a aprovação final." };
+        if (!serviceEvaluation && !invoice.serviceEvaluation) return { code: 400, reason: "AVALIACAO", error: "A avaliação do serviço é obrigatória." };
         Object.assign(data, { status: "APROVADO", processada: false, statusProcessamento: "PROCESSANDO", dataValidacao: now, responsavelValidacao: manager.nome, tentativasNotificacao: 0, ultimoLembreteEm: null });
       }
       if (!next && fiscal) Object.assign(data, { status: "APROVADO", dataValidacao: now, responsavelValidacao: manager.nome });
       const changed = await tx.invoiceWorkflow.updateMany({ where: { id: execution.id, status: "ACTIVE", revision: input.revision }, data: { revision: { increment: 1 }, ...(next ? {} : { status: "COMPLETED", completedAt: now }) } });
-      if (!changed.count) return { code: 409, error: "A etapa mudou. Atualize a nota." };
+      if (!changed.count) return { code: 409, reason: "ETAPA_ALTERADA", error: "A etapa mudou. Atualize a nota." };
       await tx.invoice.update({ where: { id: invoice.id }, data });
       if (serviceEvaluation) {
         const evaluationData = { ...serviceEvaluation, comment: serviceEvaluation.comment?.trim() || invoice.serviceEvaluation?.comment || "Avaliação registrada", qualifica: serviceEvaluation.qualifica === undefined ? null : serviceEvaluation.qualifica === "SIM", managerId: manager.id, managerName: manager.nome, managerEmail: manager.email };
@@ -110,11 +115,6 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     if (outcome.code === 200 && outcome.result && typeof outcome.result === "object" && "nextTaskId" in outcome.result && outcome.result.nextTaskId) {
       try { await processWorkflowNotifications(); } catch { /* O envio pendente permanece registrado. */ }
     }
-    return NextResponse.json(outcome.error ? { error: outcome.error } : outcome.result, { status: outcome.code });
-  } catch (error) {
-    console.error("[workflows:complete] Falha ao concluir etapa", error);
-    return NextResponse.json({ error: "Não foi possível concluir a etapa." }, { status: 500 });
+    return NextResponse.json(outcome.error ? { error: outcome.error, reason: outcome.reason } : outcome.result, { status: outcome.code });
   }
 }
-
-
