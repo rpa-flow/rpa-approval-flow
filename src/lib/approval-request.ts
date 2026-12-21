@@ -15,6 +15,9 @@ export async function submitApproval(url: string, options: RequestInit, screen: 
     if (response.status === 401 || response.redirected) {
       reason = "SESSAO";
       message = "Entre novamente e confira a situação da nota antes de aprovar.";
+    } else if (response.status === 503 && data?.reason === "TRANSACAO_NAO_CONFIRMADA") {
+      reason = "TRANSACAO_NAO_CONFIRMADA";
+      message = "O servidor não confirmou a gravação. Atualize a nota e confira o histórico. Só tente novamente se a mesma etapa continuar pendente para você.";
     } else if (response.status >= 500) {
       reason = "SERVIDOR";
       message = "Falha no servidor. " + uncertain;

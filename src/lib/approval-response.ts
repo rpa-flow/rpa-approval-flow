@@ -1,6 +1,8 @@
 import { randomUUID } from "crypto";
-import { NextResponse } from "next/server";
 import type { ZodError } from "zod";
+
+// Limite apenas para gravações de aprovação. Mantém a espera padrão por conexão.
+export const approvalTransactionOptions = { timeout: 15_000 };
 
 const guidance: Record<string, string> = {
   ordemCompra: "Informe apenas números na ordem de compra, com até 120 dígitos.",
@@ -15,7 +17,7 @@ const guidance: Record<string, string> = {
 export function invalidApproval(error: ZodError) {
   const field = error.issues[0].path.filter(key => key !== "fields")[0];
   const known = typeof field === "string" && Object.hasOwn(guidance, field);
-  return NextResponse.json({
+  return Response.json({
     error: known ? guidance[field] : "Os dados da aprovação são inválidos. Atualize a nota e confira os campos obrigatórios.",
     reason: known ? field : "FORMATO",
     details: error.flatten()
@@ -23,6 +25,7 @@ export function invalidApproval(error: ZodError) {
 }
 
 export async function withApprovalDiagnostics(flow: string, run: () => Promise<Response>) {
+  const started = Date.now();
   const reference = randomUUID().replaceAll("-", "").slice(0, 12);
   try {
     const response = await run();
@@ -33,7 +36,13 @@ export async function withApprovalDiagnostics(flow: string, run: () => Promise<R
     return response;
   } catch (error) {
     const code = error instanceof Error && "code" in error && typeof error.code === "string" && /^P[0-9]{4}$/.test(error.code) ? error.code : "INTERNO";
-    console.error("[notas]", { flow, reference, code, location: error instanceof Error ? error.stack?.split("\n").filter(line => /^    at /.test(line)).slice(0, 4) : undefined });
-    return NextResponse.json({ error: "Confira o histórico da nota antes de tentar novamente.", reference }, { status: 500 });
+    console.error("[notas]", { flow, reference, code, elapsedMs: Date.now() - started, location: error instanceof Error ? error.stack?.split("\n").filter(line => /^    at /.test(line)).slice(0, 4) : undefined });
+    if (code === "P2028") {
+      return Response.json({
+        reason: "TRANSACAO_NAO_CONFIRMADA", reference,
+        error: "Não foi possível confirmar a gravação. Atualize a nota e verifique o histórico antes de tentar novamente."
+      }, { status: 503 });
+    }
+    return Response.json({ error: "Confira o histórico da nota antes de tentar novamente.", reference }, { status: 500 });
   }
 }
