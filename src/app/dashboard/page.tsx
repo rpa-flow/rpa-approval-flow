@@ -1,5 +1,8 @@
 "use client";
 
+import { ApprovalAlert } from "@/app/components/approval-alert";
+import { validateApproval, validateDirectApproval } from "@/lib/approval-validation";
+import { submitApproval } from "@/lib/approval-request";
 import { InvoiceRejectionDialog } from "@/app/components/invoice-rejection-dialog";
 import { Bell } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
@@ -12,7 +15,7 @@ import { DOCUMENT_TYPE_LABEL, FISCAL_STATUS_LABEL, REVIEW_STATUS_LABEL, WORKFLOW
 import type { ProtocolStatus } from "@/lib/fiscal-document-parser";
 import type { PaginationMetadata } from "@/lib/pagination";
 import { minimumPaymentDate, paymentDateAtSaoPauloNoon } from "@/lib/payment-date";
-import { workflowFields, type DocumentType } from "@/lib/workflow/field-catalog";
+import { type DocumentType } from "@/lib/workflow/field-catalog";
 
 type Me = { manager: { id: string; nome: string; email: string; role: "ADMIN" | "GESTOR" | "FORNECEDOR" } };
 type IntegrationStatus = "AGUARDANDO" | "SUCESSO" | "FALHA";
@@ -20,7 +23,7 @@ type RiskLevel = "BAIXO" | "MEDIO" | "ALTO";
 type StepApprovalContext = {
   invoice: Record<string, unknown> & { serviceEvaluation?: { rating: number; qualifica: boolean | null; riskLevel: RiskLevel; comment?: string | null } | null };
   execution: { id: string; revision: number };
-  currentStep: { id: string; name: string; managerId: string; fields: ApprovalFieldPolicy[]; requiresPurchaseOrder: boolean };
+  currentStep: { id: string; name: string; managerId: string; fields: ApprovalFieldPolicy[]; requiresPurchaseOrder: boolean; nextGroupSelection: { required: boolean; nextStepName: string; options: Array<{ id: string; name: string }> } | null };
   canComplete: boolean;
 };
 type AuditEvent = { id: string; actionType: string; actionDescription?: string | null; actorName?: string | null; createdAt: string; reason?: string | null; comment?: string | null };
@@ -258,6 +261,7 @@ export default function DashboardPage() {
   const [menuState, setMenuState] = useState<{ invoice: Invoice; x: number; y: number } | null>(null);
   const [historyModal, setHistoryModal] = useState<{ invoice: Invoice; events: AuditEvent[] } | null>(null);
   const [approveModal, setApproveModal] = useState<Invoice | null>(null);
+  const [nextGroupId, setNextGroupId] = useState("");
   const [approveModalError, setApproveModalError] = useState("");
   const [stepApproval, setStepApproval] = useState<StepApprovalContext | null>(null);
   const [stepApprovalLoading, setStepApprovalLoading] = useState(false);
@@ -359,21 +363,14 @@ export default function DashboardPage() {
     setMessage("");
 
     try {
-      const res = await fetch(`/api/notas/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      if (!res.ok) {
-        const error = await res.json().catch(() => null);
-        setMessageType("error");
-        setMessage(error?.error ?? "Não foi possível concluir a ação na nota.");
-        return false;
-      }
+      await submitApproval(`/api/notas/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }, "painel");
 
       setMessageType("success");
       setMessage("Ação registrada com sucesso.");
       await loadData();
       return true;
-    } catch {
-      setMessageType("error");
-      setMessage("Não foi possível comunicar com o servidor. Recarregue a página e tente novamente.");
+    } catch (error) {
+      setApproveModalError(error instanceof Error ? error.message : "Confira o histórico da nota antes de tentar novamente.");
       return false;
     }
   }
@@ -387,6 +384,7 @@ export default function DashboardPage() {
     setPurchaseOrder(invoice.ordemCompra ?? "");
     setContractPurchaseOrder(invoice.ocContrato ?? "");
     setInstallmentCount(String(invoice.numeroParcelas ?? 1));
+    setNextGroupId("");
     setStepApproval(null);
     setStepApprovalValues({});
     setStepOperationKey("");
@@ -449,33 +447,13 @@ export default function DashboardPage() {
       await concluirAprovacaoDaEtapa();
       return;
     }
-    if (!approveModal || !evaluation.rating || !evaluation.qualifica || !evaluation.riskLevel) {
-      setMessageType("error");
-      setMessage("Preencha a pontuação, o campo Qualifica, a classificação de risco e a data de pagamento para aprovar a nota.");
-      return;
-    }
-
-    if (!purchaseOrder.trim() && !contractPurchaseOrder.trim()) {
-      setMessageType("error");
-      setMessage("Informe a ordem de compra pontual ou a ordem de compra de contrato para aprovar a nota.");
-      return;
-    }
-
-    if (!paymentDate) {
-      setMessageType("error");
-      setMessage("Informe a data de pagamento para aprovar a nota.");
-      return;
-    }
-
-    if (paymentDate < minimumPaymentDate()) {
-      setMessageType("error");
-      setMessage(`A data de pagamento deve ser a partir de ${minimumPaymentDate().split("-").reverse().join("/")}.`);
-      return;
-    }
-
-    if (!installmentCount || Number(installmentCount) < 1) {
-      setMessageType("error");
-      setMessage("Informe um número de parcelas maior ou igual a 1.");
+    if (!approveModal) return;
+    const problem = validateDirectApproval("painel", evaluation, {
+      dataPagamento: paymentDate, numeroParcelas: installmentCount,
+      ordemCompra: purchaseOrder, ocContrato: contractPurchaseOrder
+    });
+    if (problem) {
+      setApproveModalError(problem);
       return;
     }
 
@@ -509,37 +487,16 @@ export default function DashboardPage() {
     if (!approveModal || !stepApproval?.currentStep || !stepOperationKey) return;
     const policies = stepApproval.currentStep.fields.filter((policy) => policy.mode === "EDITABLE");
     const getValue = (key: string) => stepApprovalValues[key] ?? (stepApproval.invoice[key] == null ? "" : String(stepApproval.invoice[key]));
-    for (const policy of policies) {
-      if (policy.fieldKey === "serviceEvaluation") continue;
-      if (policy.required && !getValue(policy.fieldKey).trim()) {
-        const label = workflowFields(approveModal.documentType ?? "NFSE").find((field) => field.key === policy.fieldKey)?.label ?? policy.fieldKey;
-        setApproveModalError(`Preencha o campo obrigatório: ${label}.`);
-        return;
-      }
-    }
-
-    const paymentDateKey = getValue("dataPagamento").slice(0, 10);
-    if (policies.some((policy) => policy.fieldKey === "dataPagamento") && paymentDateKey && paymentDateKey < minimumPaymentDate()) {
-      setApproveModalError(`A data de pagamento deve ser a partir de ${minimumPaymentDate().split("-").reverse().join("/")}.`);
+    const problem = validateApproval({
+      screen: "painel", flow: "etapa", documentType: approveModal?.documentType,
+      policies, getValue, evaluation, requiresOrder: stepApproval.currentStep.requiresPurchaseOrder,
+      groups: stepApproval.currentStep.nextGroupSelection, nextGroupId
+    });
+    if (problem) {
+      setApproveModalError(problem);
       return;
     }
-    const installmentCountValue = getValue("numeroParcelas").trim();
-    if (policies.some((policy) => policy.fieldKey === "numeroParcelas") && installmentCountValue && (!Number.isInteger(Number(installmentCountValue)) || Number(installmentCountValue) < 1)) {
-      setApproveModalError("O número de parcelas deve ser um inteiro maior ou igual a 1.");
-      return;
-    }
-    const evaluationPolicy = policies.find((policy) => policy.fieldKey === "serviceEvaluation");
-    const hasEvaluationInput = Boolean(evaluation.rating || evaluation.qualifica || evaluation.riskLevel || evaluation.comment.trim());
     const evaluationComplete = Boolean(evaluation.rating && evaluation.riskLevel);
-    if (evaluationPolicy && (evaluationPolicy.required || hasEvaluationInput) && !evaluationComplete) {
-      setApproveModalError("Complete a avaliação do serviço com pontuação e classificação de risco.");
-      return;
-    }
-    if (stepApproval.currentStep.requiresPurchaseOrder && !getValue("ordemCompra").trim() && !getValue("ocContrato").trim()) {
-      setApproveModalError("Informe a ordem de compra ou o contrato para continuar.");
-      return;
-    }
-
     const fields: Record<string, unknown> = {};
     for (const policy of policies) {
       const key = policy.fieldKey;
@@ -557,9 +514,7 @@ export default function DashboardPage() {
     setApproveModalError("");
     setMessage("");
     try {
-      const response = await fetch(`/api/notas/${approveModal.id}/workflow/complete`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ executionId: stepApproval.execution.id, revision: stepApproval.execution.revision, idempotencyKey: stepOperationKey, fields }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(String(result.error || "Não foi possível concluir esta aprovação.").replace(/workflow/gi, "aprovação"));
+      const result = await submitApproval(`/api/notas/${approveModal.id}/workflow/complete`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ executionId: stepApproval.execution.id, revision: stepApproval.execution.revision, idempotencyKey: stepOperationKey, ...(stepApproval.currentStep.nextGroupSelection?.required ? { nextGroupId } : {}), fields }) }, "painel");
       setMessageType("success");
       setMessage(result.completed ? "Aprovação concluída." : "Aprovação registrada. A nota seguirá para a próxima etapa.");
       await loadData();
@@ -958,8 +913,8 @@ export default function DashboardPage() {
     {approveModal && <section role="dialog" aria-modal="true" aria-labelledby="approval-modal-title" className="fixed inset-x-2 top-4 z-50 mx-auto max-h-[calc(100svh-2rem)] w-auto max-w-2xl overflow-y-auto rounded-md bg-surface-container-lowest p-4 shadow-elevated sm:inset-x-0 sm:top-8 sm:w-[92vw] sm:p-6" onClick={(e) => e.stopPropagation()}>
       <div className="section-header"><div><h3 id="approval-modal-title" className="section-title">{approveModal.workflowExecution?.status === "ACTIVE" ? "Aprovar nota" : "Avaliação obrigatória do serviço"}</h3><p className="section-description">Nota {approveModal.numeroNota} • fornecedor {approveModal.fornecedor?.nome ?? "Fornecedor pendente"}</p><p className="section-description">Código externo: {approveModal.fornecedor?.codigoExterno ?? "Não informado"}</p>{stepApproval && <p className="section-description">Etapa: {stepApproval.currentStep.name}</p>}</div><span className="badge badge-blue">Aprovação</span></div>
       {approveModal.statusProcessamento === "ERRO" && <div className="mb-4 rounded-md border-2 border-rose-300 bg-rose-50 p-4 text-sm text-rose-950 shadow-sm" role="alert"><p className="font-bold">⚠ Esta nota apresentou erro no processamento</p><p className="mt-1">Revise a causa antes de reaprovar: {approveModal.observacaoValidacao || "consulte o histórico da nota para identificar o erro."}</p></div>}
-      {approveModalError && <div className="mt-4 rounded-md border border-rose-300 bg-rose-50 p-3 text-sm font-medium text-rose-950" role="alert">{approveModalError}</div>}
-      {stepApprovalLoading ? <p role="status" className="mt-4 rounded border border-slate-200 bg-slate-50 p-4 text-sm">Carregando os campos desta aprovação…</p> : stepApproval ? <div className="mt-4 space-y-3"><p className="text-sm text-slate-600">Preencha os campos editáveis desta aprovação.</p><WorkflowApprovalFields documentType={approveModal.documentType} policies={stepApproval.currentStep.fields} values={stepApprovalValues} onValueChange={(key, value) => setStepApprovalValues((current) => ({ ...current, [key]: value }))} evaluation={evaluation} onEvaluationChange={(update) => setEvaluation((current) => ({ ...current, ...update }))} />{stepApproval.currentStep.requiresPurchaseOrder && <p className="text-xs text-slate-600">Informe uma ordem de compra ou de contrato.</p>}</div> : <div className="space-y-4">
+      <ApprovalAlert message={approveModalError} />
+      {stepApprovalLoading ? <p role="status" className="mt-4 rounded border border-slate-200 bg-slate-50 p-4 text-sm">Carregando os campos desta aprovação…</p> : stepApproval ? <div className="mt-4 space-y-3"><p className="text-sm text-slate-600">Preencha os campos editáveis desta aprovação.</p>{stepApproval.currentStep.nextGroupSelection?.required && <label className="approval-field"><span className="approval-field-label">Grupo que receberá {stepApproval.currentStep.nextGroupSelection.nextStepName}</span><select className="approval-field-control" value={nextGroupId} onChange={(event) => setNextGroupId(event.target.value)} required><option value="">Selecione um grupo</option>{stepApproval.currentStep.nextGroupSelection.options.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select>{!stepApproval.currentStep.nextGroupSelection.options.length && <span role="status" className="text-xs text-amber-800">Sem grupos disponíveis. O administrador precisa ajustar a composição e sincronizar os gestores.</span>}</label>}<WorkflowApprovalFields documentType={approveModal.documentType} policies={stepApproval.currentStep.fields} values={stepApprovalValues} onValueChange={(key, value) => setStepApprovalValues((current) => ({ ...current, [key]: value }))} evaluation={evaluation} onEvaluationChange={(update) => setEvaluation((current) => ({ ...current, ...update }))} />{stepApproval.currentStep.requiresPurchaseOrder && <p className="text-xs text-slate-600">Informe uma ordem de compra ou de contrato.</p>}</div> : <div className="space-y-4">
         <div role="group" aria-labelledby="dashboard-rating-label"><p id="dashboard-rating-label" className="mb-2 text-sm font-semibold text-slate-800">Pontuação do serviço</p><div className="grid grid-cols-1 gap-2 sm:grid-cols-5">{[1, 2, 3, 4, 5].map((rate) => { const description = getRatingLabel(rate); return <button key={rate} type="button" aria-label={`${rate} - ${description}`} title={`${rate} - ${description}`} className={`rounded-md border p-3 text-left text-xs transition ${evaluation.rating === rate ? "border-blue-500 bg-blue-50 text-blue-900 shadow-sm" : "border-slate-200 !bg-white !text-slate-700 hover:!bg-slate-50"}`} onClick={() => setEvaluation((prev) => ({ ...prev, rating: rate as 1 | 2 | 3 | 4 | 5 }))}><strong className="text-base">{rate}</strong><br />{description}</button>; })}</div></div>
         <div className="grid items-start gap-3 sm:grid-cols-3"><label className="approval-field"><span className="approval-field-label">Qualifica?</span><select className="approval-field-control" aria-describedby="dashboard-qualifica-help" value={evaluation.qualifica} onChange={(event) => setEvaluation((prev) => ({ ...prev, qualifica: event.target.value as "SIM" | "NAO" }))}><option value="">Selecione</option><option value="SIM">Sim</option><option value="NAO">Não</option></select><QualificaHelpText id="dashboard-qualifica-help" /></label><label className="approval-field"><span className="approval-field-label">Classificação de risco</span><select className="approval-field-control" value={evaluation.riskLevel} onChange={(event) => setEvaluation((prev) => ({ ...prev, riskLevel: event.target.value as RiskLevel }))}><option value="">Selecione</option><option value="BAIXO">Baixo</option><option value="MEDIO">Médio</option><option value="ALTO">Alto</option></select></label><label className="approval-field"><span className="approval-field-label">Data de pagamento</span><input className="approval-field-control" type="date" min={minimumPaymentDate()} value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} required /><span className="text-xs text-muted">A partir de {minimumPaymentDate().split("-").reverse().join("/")}.</span></label></div>
         <div className="approval-field-row grid gap-3 sm:grid-cols-3">

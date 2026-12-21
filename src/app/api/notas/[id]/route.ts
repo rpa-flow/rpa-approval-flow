@@ -1,3 +1,4 @@
+import { invalidApproval, withApprovalDiagnostics } from "@/lib/approval-response";
 import type { Invoice } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -135,6 +136,10 @@ export async function GET(request: NextRequest, { params }: Params) {
 }
 
 export async function PATCH(request: NextRequest, { params }: Params) {
+  return withApprovalDiagnostics("alteracao", () => handlePATCH(request, { params }));
+}
+
+async function handlePATCH(request: NextRequest, { params }: Params) {
   const includeXml = request.nextUrl.searchParams.get("includeXml") === "true";
   const manager = await getSessionManager();
   const integrationRequest = hasIntegrationApiKey(request);
@@ -158,6 +163,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   const parsed = updateInvoiceSchema.safeParse(payload);
 
   if (!parsed.success) {
+    if (payload?.status === "APROVADO") return invalidApproval(parsed.error);
     return NextResponse.json(
       { error: "Payload inválido", details: parsed.error.flatten() },
       { status: 400 }

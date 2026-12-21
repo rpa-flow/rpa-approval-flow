@@ -1,5 +1,8 @@
 "use client";
 
+import { ApprovalAlert } from "@/app/components/approval-alert";
+import { validateApproval } from "@/lib/approval-validation";
+import { submitApproval } from "@/lib/approval-request";
 import { type ReactNode, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { InvoiceRejectionDialog } from "@/app/components/invoice-rejection-dialog";
@@ -239,8 +242,15 @@ function Decision({ note, user, back }: { note: Note; user: Manager; back: (mess
     setSaving(true);
     try {
       const fields: Record<string, unknown> = {};
-      if (requiresOrder && !values.ordemCompra?.trim() && !values.ocContrato?.trim())
-        throw new Error("Informe uma ordem de compra ou de contrato.");
+      const problem = validateApproval({
+        screen: "mobile", flow: legacy ? "direto" : "etapa", documentType: note.documentType,
+        policies: policies.filter(policy => policy.mode === "EDITABLE"),
+        getValue: name => values[name] ?? "", evaluation, requiresOrder, groups, nextGroupId
+      });
+      if (problem) {
+        setError(problem);
+        return;
+      }
       for (const policy of policies) {
         if (policy.mode !== "EDITABLE") continue;
         const name = policy.fieldKey;
@@ -248,21 +258,17 @@ function Decision({ note, user, back }: { note: Note; user: Manager; back: (mess
         if (name === "serviceEvaluation") {
           const { rating, riskLevel, qualifica, comment } = evaluation;
           if (!policy.required && !rating && !riskLevel && !qualifica && !comment.trim()) continue;
-          if (!rating || !riskLevel || (legacy && !qualifica)) throw new Error(legacy
-            ? "Informe a pontuação, a qualificação e o risco." : "Informe a pontuação e o risco.");
           fields[name] = { rating, riskLevel, comment: comment.trim() || "Avaliação registrada", ...(qualifica && { qualifica }) };
-        } else if (policy.required && !value) throw new Error("Preencha os campos obrigatórios.");
-        else if (name === "dataPagamento") fields[name] = value ? paymentDateAtSaoPauloNoon(value).toISOString() : null;
+        } else if (name === "dataPagamento") fields[name] = value ? paymentDateAtSaoPauloNoon(value).toISOString() : null;
         else if (name === "numeroParcelas") {
-          if (value && (!Number.isSafeInteger(Number(value)) || Number(value) < 1)) throw new Error("Informe ao menos uma parcela.");
           if (value) fields[name] = Number(value);
         } else fields[name] = value || null;
       }
-      if (context) await request(url + "/workflow/complete", send({
+      if (context) await submitApproval(url + "/workflow/complete", send({
         executionId: context.execution.id, revision: context.execution.revision, idempotencyKey: key,
         ...(groups?.required ? { nextGroupId } : {}), fields
-      }));
-      else if (legacy) await request(url, send({ status: "APROVADO", ...fields }, "PATCH"));
+      }), "mobile");
+      else if (legacy) await submitApproval(url, send({ status: "APROVADO", ...fields }, "PATCH"), "mobile");
       else return;
       back("Aprovação registrada.");
     } catch (e) { setError(e instanceof Error ? e.message : "Falha ao aprovar."); }
@@ -285,7 +291,7 @@ function Decision({ note, user, back }: { note: Note; user: Manager; back: (mess
     {active && !context && !error && <p role="status">Carregando aprovação…</p>}
     {error && !context && !legacy && <p role="alert" className="text-rose-800">{error}</p>}
     {(legacy || context) && (!note.adminReview || note.adminReview.status === "LIBERADA") &&
-      <form onSubmit={event => { event.preventDefault(); void approve(); }}>
+      <form noValidate onSubmit={event => { event.preventDefault(); void approve(); }}>
         <fieldset disabled={saving} className="min-w-0 space-y-4 rounded-xl border bg-white p-4">
           {requiresOrder && <p className="text-sm">Informe a ordem de compra ou de contrato.</p>}
           <WorkflowApprovalFields documentType={note.documentType} policies={policies} values={values}
@@ -299,7 +305,7 @@ function Decision({ note, user, back }: { note: Note; user: Manager; back: (mess
             </select>
             {!groups.options.length && <span role="alert">Solicite ao administrador um grupo ativo com gestores.</span>}
           </label>}
-          {error && <p role="alert" className="text-rose-800">{error}</p>}
+          <ApprovalAlert message={error} />
           <div className="flex flex-wrap gap-2">
             {(note.status === "AGUARDANDO_APROVACAO" || (legacy && note.status === "DADOS_INCONSISTENTES")) &&
               <button className="btn-secondary flex-1 !text-rose-800" type="button" onClick={() => setReject(true)}>Reprovar</button>}
