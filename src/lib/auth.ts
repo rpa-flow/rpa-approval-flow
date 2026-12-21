@@ -83,9 +83,7 @@ export async function getSessionManager() {
     where: { id: session.managerId },
     include: {
       managerSuppliers: {
-        include: {
-          supplier: true
-        }
+        select: { supplierId: true }
       }
     }
   });

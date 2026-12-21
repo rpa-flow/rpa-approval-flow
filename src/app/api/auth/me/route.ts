@@ -1,27 +1,26 @@
 import { canAccessPostings } from "@/lib/posting-access";
 import { contractCalendar, isContractOwner } from "@/lib/contract-access";
 import { NextResponse } from "next/server";
-import { getSessionManager } from "@/lib/auth";
+import { getAllowedSupplierIds, getSessionManager } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
-export async function GET() {
+export async function GET(request: Request) {
   const manager = await getSessionManager();
 
   if (!manager) {
     return NextResponse.json({ authenticated: false }, { status: 401 });
   }
 
-  const suppliers = manager.role === "ADMIN"
+  const includeSuppliers = new URL(request.url).searchParams.get("includeSuppliers") !== "false";
+  const isAdmin = manager.role === "ADMIN";
+  const suppliers = includeSuppliers && (isAdmin || manager.managerSuppliers.length)
     ? await prisma.supplier.findMany({
+        where: isAdmin ? {} : { id: { in: getAllowedSupplierIds(manager) } },
         select: { id: true, nome: true },
-        orderBy: { nome: "asc" }
+        orderBy: isAdmin ? { nome: "asc" } : undefined
       })
-    : manager.managerSuppliers
-        .map((ms) => ({
-          id: ms.supplierId,
-          nome: ms.supplier.nome
-        }))
-        .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+    : [];
+  if (!isAdmin) suppliers.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
 
   const donoContrato = isContractOwner(manager);
   let pagamentoContratoPendente = false;
