@@ -1,4 +1,4 @@
-import { invalidApproval, withApprovalDiagnostics } from "@/lib/approval-response";
+import { approvalTransactionOptions, invalidApproval, withApprovalDiagnostics } from "@/lib/approval-response";
 import type { Invoice } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -335,7 +335,7 @@ async function handlePATCH(request: NextRequest, { params }: Params) {
   }
   const result = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${targetInvoiceId} FOR UPDATE`;
-    const current = await tx.invoice.findUnique({ where: { id: targetInvoiceId }, include: { adminReview: true, workflowExecution: true } });
+    const current = await tx.invoice.findUnique({ where: { id: targetInvoiceId }, select: { id: true, status: true, statusProcessamento: true, dataAtualizacao: true, adminReview: { select: { status: true } }, workflowExecution: true } });
     if (!current || (current.workflowExecution && current.workflowExecution.status !== "COMPLETED") || current.dataAtualizacao.getTime() !== existing.dataAtualizacao.getTime()) return null;
     if (current.adminReview && current.adminReview.status !== "LIBERADA") return null;
     const processingUnresolved = legacyProcessingUnresolved(current);
@@ -386,7 +386,7 @@ async function handlePATCH(request: NextRequest, { params }: Params) {
       : existing.status !== invoice.status ? `${actorName} alterou o status da nota` : `${actorName} atualizou os dados da nota`;
     await tx.noteAuditLog.create({ data: { invoiceId: invoice.id, actorId: manager?.id, actorName, actorEmail: manager?.email ?? "integracao@delphi.local", actionType, actionDescription, previousStatus: existing.status, newStatus: invoice.status, reason, comment: serviceEvaluation ? `Avaliação ${serviceEvaluation.rating}/5 | Risco ${serviceEvaluation.riskLevel} | Qualifica: ${serviceEvaluation.qualifica === "SIM" ? "Sim" : "Não"}` : undefined, beforeData: JSON.parse(JSON.stringify(existing)), afterData: JSON.parse(JSON.stringify(invoice)) } });
     return { invoice, notifyReopened: Boolean(execution && reportedInconsistency && !deferredConflict) };
-  });
+  }, payloadToSave.status === "APROVADO" ? approvalTransactionOptions : undefined);
 
   if (!result) return NextResponse.json({ error: "A nota mudou ou está em um workflow. Atualize a página." }, { status: 409 });
   const { invoice: updated, notifyReopened } = result;

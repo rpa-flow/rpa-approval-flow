@@ -46,25 +46,38 @@ export async function createWorkflowStepAssignments(tx: Prisma.TransactionClient
   assignmentGroup?: { id: string; name: string } | null;
   assignmentRevision?: number;
 }) {
-  return Promise.all(input.assignees.map(async (assignee) => {
-    const taskData = { pushPending: Boolean(process.env.WEB_PUSH_PRIVATE_KEY), managerName: assignee.nome, managerEmail: assignee.email, assignedAt: new Date(), completedAt: null, revokedAt: null, assignmentGroupId: input.assignmentGroup?.id ?? null, assignmentGroupName: input.assignmentGroup?.name ?? null };
-    const task = input.assignmentGroup
-      ? await tx.invoiceWorkflowTask.upsert({
-          where: { executionId_stepId_managerId: { executionId: input.executionId, stepId: input.stepId, managerId: assignee.id } },
-          create: { executionId: input.executionId, stepId: input.stepId, managerId: assignee.id, ...taskData },
-          update: taskData
-        })
-      : await tx.invoiceWorkflowTask.create({ data: { executionId: input.executionId, stepId: input.stepId, managerId: assignee.id, ...taskData } });
-    await tx.workflowNotification.create({
-      data: {
-        taskId: task.id,
-        deduplicationKey: input.assignmentGroup && input.assignmentRevision !== undefined ? `assignment:${task.id}:group:${input.assignmentRevision}` : `assignment:${task.id}`,
-        recipient: task.managerEmail,
-        payload: { invoiceId: input.invoiceId, executionId: input.executionId, stepId: input.stepId }
-      }
-    });
-    return task;
+  if (!input.assignees.length) return [];
+  const assignedAt = new Date();
+  const rows = input.assignees.map(assignee => ({
+    executionId: input.executionId, stepId: input.stepId, managerId: assignee.id,
+    managerName: assignee.nome, managerEmail: assignee.email, assignedAt,
+    pushPending: Boolean(process.env.WEB_PUSH_PRIVATE_KEY), completedAt: null, revokedAt: null,
+    assignmentGroupId: input.assignmentGroup?.id ?? null,
+    assignmentGroupName: input.assignmentGroup?.name ?? null
   }));
+  const select = { id: true, managerId: true, managerEmail: true };
+  // A sincronização de grupos pode reativar uma tarefa já existente.
+  const tasks = input.assignmentGroup
+    ? await Promise.all(rows.map(row => {
+        const { executionId, stepId, managerId, ...update } = row;
+        return tx.invoiceWorkflowTask.upsert({
+          where: { executionId_stepId_managerId: { executionId, stepId, managerId } },
+          create: row, update, select
+        });
+      }))
+    : await tx.invoiceWorkflowTask.createManyAndReturn({ data: rows, select });
+
+  await tx.workflowNotification.createMany({
+    data: tasks.map(task => ({
+      taskId: task.id,
+      deduplicationKey: input.assignmentGroup && input.assignmentRevision !== undefined
+        ? `assignment:${task.id}:group:${input.assignmentRevision}`
+        : `assignment:${task.id}`,
+      recipient: task.managerEmail,
+      payload: { invoiceId: input.invoiceId, executionId: input.executionId, stepId: input.stepId }
+    }))
+  });
+  // O banco não garante a ordem do RETURNING. nextTaskId deve continuar sendo o primeiro responsável.
+  const byManager = new Map(tasks.map(task => [task.managerId, task]));
+  return rows.map(row => byManager.get(row.managerId)!);
 }
-
-
