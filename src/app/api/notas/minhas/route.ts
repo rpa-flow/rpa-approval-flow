@@ -42,15 +42,16 @@ export async function GET(request: NextRequest) {
         : { managerSuppliers: { some: { supplierId: { in: getAllowedSupplierIds(manager) } } }, ativo: true };
 
   const compact = request.nextUrl.searchParams.get("compact") === "true";
+  const includeOptions = !compact && request.nextUrl.searchParams.get("includeOptions") !== "false";
   const [allNotesTotal, myApprovalsTotal, supplierOptions, managerOptions] = await Promise.all([
     compact && showMyApprovals ? undefined : prisma.invoice.count({ where: allNotesWhere }),
     compact && !showMyApprovals ? undefined : prisma.invoice.count({ where: myApprovalsWhere }),
-    compact ? undefined : prisma.supplier.findMany({
+    !includeOptions ? undefined : prisma.supplier.findMany({
       where: supplierWhere,
       select: { id: true, nome: true },
       orderBy: { nome: "asc" }
     }),
-    compact ? undefined : prisma.manager.findMany({
+    !includeOptions ? undefined : prisma.manager.findMany({
       where: managerWhere,
       select: { id: true, nome: true },
       orderBy: { nome: "asc" },
@@ -140,7 +141,10 @@ export async function GET(request: NextRequest) {
   });
 
 
-  const companyCnpjs = Array.from(new Set(invoices.map((invoice) => invoice.tomadorCnpj).filter((cnpj): cnpj is string => Boolean(cnpj))));
+  const companyCnpjs = Array.from(new Set(invoices
+    .filter((invoice) => invoice.company?.displayName == null)
+    .map((invoice) => invoice.tomadorCnpj)
+    .filter((cnpj): cnpj is string => Boolean(cnpj))));
   const companies = companyCnpjs.length
     ? await prisma.company.findMany({
       where: { cnpj: { in: companyCnpjs }, active: true },

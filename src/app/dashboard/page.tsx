@@ -72,8 +72,8 @@ type NotesResponse = {
   pagination: PaginationMetadata;
   allNotesTotal: number;
   myApprovalsTotal: number;
-  supplierOptions: SupplierOption[];
-  managerOptions: ManagerOption[];
+  supplierOptions?: SupplierOption[];
+  managerOptions?: ManagerOption[];
 };
 
 const STATUS_COLORS: Record<string, string> = {
@@ -234,6 +234,7 @@ export default function DashboardPage() {
   const [pageSize, setPageSize] = useState(10);
   const [isLoadingNotes, setIsLoadingNotes] = useState(false);
   const notesRequestId = useRef(0);
+  const filterOptionsExpireAt = useRef(0);
   const [notesLoadError, setNotesLoadError] = useState(false);
   const [notesPermissionError, setNotesPermissionError] = useState(false);
   const [statusFilter, setStatusFilter] = useState("TODOS");
@@ -278,7 +279,7 @@ export default function DashboardPage() {
   const router = useRouter();
 
   const loadMe = useCallback(async () => {
-    const meRes = await fetch("/api/auth/me");
+    const meRes = await fetch("/api/auth/me?includeSuppliers=false");
     if (!meRes.ok) return router.push("/login");
     setMe(await meRes.json());
   }, [router]);
@@ -290,6 +291,7 @@ export default function DashboardPage() {
       pageSize: String(pageSize)
     });
 
+    if (Date.now() < filterOptionsExpireAt.current) params.set("includeOptions", "false");
     if (statusFilter !== "TODOS") params.set("status", statusFilter);
     if (documentType) params.set("documentType", documentType);
     if (fiscalStatus) params.set("fiscalStatus", fiscalStatus);
@@ -327,8 +329,11 @@ export default function DashboardPage() {
       setPagination(data.pagination);
       setAllNotesTotal(data.allNotesTotal ?? data.pagination.total);
       setMyApprovalsTotal(data.myApprovalsTotal ?? 0);
-      setSupplierOptions(data.supplierOptions);
-      setManagerOptions(data.managerOptions);
+      if (data.supplierOptions && data.managerOptions) {
+        setSupplierOptions(data.supplierOptions);
+        setManagerOptions(data.managerOptions);
+        filterOptionsExpireAt.current = Date.now() + 60_000;
+      }
     } catch {
       if (requestId !== notesRequestId.current) return;
       setNotesLoadError(true);
