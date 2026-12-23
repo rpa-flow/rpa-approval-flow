@@ -6,6 +6,7 @@ export type RetentionDetails = {
     base: string;
     items: Array<{ label: string; rate: string; amount: string }>;
   };
+  zeroTotal?: boolean;
   nonWithheldIss?: string;
   nonWithheldContributions?: Array<{ label: "PIS" | "COFINS"; xmlAmount?: string }>;
   issRate?: string;
@@ -103,6 +104,7 @@ export function getRetentionDetails(
   const items: RetentionDetails["items"] = [];
   const info: Omit<RetentionDetails, "items" | "status"> = {};
   const totalCents = cents(total);
+  if (totalCents === 0) info.zeroTotal = true;
   let identifiedCents = 0;
   if (parsed?.documentDetail.layout === "NACIONAL") {
     const prefix = federalPrefix;
