@@ -1,18 +1,28 @@
 export type RetentionDetails = {
   items: Array<{ label: string; amount: string }>;
   socialSource?: "description" | "grouped";
+  // A estimativa detalha o grupo já incluído em items, sem compor o total de novo.
+  socialEstimate?: {
+    base: string;
+    items: Array<{ label: string; rate: string; amount: string }>;
+  };
   nonWithheldIss?: string;
+  nonWithheldContributions?: Array<{ label: "PIS" | "COFINS"; xmlAmount?: string }>;
   issRate?: string;
   status: "complete" | "partial" | "unavailable";
 };
 
 type ParsedRetentionSource = {
   descricaoServico?: string;
+  valorServico?: string;
+  valorTotalRetido?: string;
   valorIssqn?: string;
   aliquota?: string;
   extras: Record<string, string>;
   documentDetail: { layout: string };
 };
+
+const federalPrefix = "NFSe.infNFSe.DPS.infDPS.valores.trib.tribFed.";
 
 function cents(value: string | null | undefined) {
   if (value == null || !/^\d+(?:[.,]\d{1,2})?$/.test(value.trim())) return undefined;
@@ -27,6 +37,50 @@ const socialGroups = new Map<string, string[]>([
   ["5", ["PIS"]], ["6", ["COFINS"]], ["7", ["COFINS", "CSLL"]],
   ["8", ["CSLL"]], ["9", ["PIS", "CSLL"]]
 ]);
+
+// NT 007: só indicar ausência de retenção quando o código a confirma.
+// vPis e vCofins podem informar débitos próprios do prestador.
+function nonWithheldContributions(fields: Record<string, string>, flag: string) {
+  const retained = socialGroups.get(flag);
+  if (!retained && flag !== "0" && flag !== "2") return;
+
+  const result: NonNullable<RetentionDetails["nonWithheldContributions"]> = [];
+  for (const [label, key] of [["PIS", "vPis"], ["COFINS", "vCofins"]] as const) {
+    const explicit = fields[federalPrefix + "vRet" + label];
+    if (retained?.includes(label) || (explicit != null && cents(explicit) !== 0)) continue;
+    const amount = cents(fields[federalPrefix + "piscofins." + key]);
+    result.push(amount === undefined ? { label } : { label, xmlAmount: (amount / 100).toFixed(2) });
+  }
+  return result.length ? result : undefined;
+}
+
+// Lei 10.833/2003, art. 31. Alíquotas de referência em centésimos de ponto percentual.
+const socialRates = [
+  { label: "PIS", basisPoints: 65 },
+  { label: "COFINS", basisPoints: 300 },
+  { label: "CSLL", basisPoints: 100 }
+];
+
+function estimateSocialGroup(parsed: ParsedRetentionSource, grouped: number, description: string) {
+  const fields = parsed.extras;
+  const base = cents(parsed.valorServico);
+  if (!base || fields[federalPrefix + "piscofins.tpRetPisCofins"] !== "3") return;
+  // Não substituir retenções explícitas ou um detalhamento incompleto/divergente.
+  if (["vRetPIS", "vRetCOFINS"].some(key => fields[federalPrefix + key] != null)) return;
+  if (/\b(?:PIS|COFINS|CSLL|CSSL)\b/i.test(description)) return;
+  const xmlBase = fields[federalPrefix + "piscofins.vBCPisCofins"];
+  if (xmlBase != null && cents(xmlBase) !== base) return;
+
+  // Arredondamento por contribuição, em centavos inteiros, sem distribuir diferenças.
+  let sum = 0;
+  const items = socialRates.map(({ label, basisPoints }) => {
+    const amount = Number((BigInt(base) * BigInt(basisPoints) + 5000n) / 10000n);
+    sum += amount;
+    return { label, rate: String(basisPoints / 100).replace(".", ","), amount: (amount / 100).toFixed(2) };
+  });
+  if (sum !== grouped || items.some(item => item.amount === "0.00")) return;
+  return { base: (base / 100).toFixed(2), items };
+}
 
 function describedAmounts(description: string, labels: string[], total: number) {
   const amounts = new Map<string, number>();
@@ -47,10 +101,11 @@ export function getRetentionDetails(
   total: string | null | undefined
 ): RetentionDetails {
   const items: RetentionDetails["items"] = [];
-  const info: Pick<RetentionDetails, "socialSource" | "nonWithheldIss" | "issRate"> = {};
+  const info: Omit<RetentionDetails, "items" | "status"> = {};
+  const totalCents = cents(total);
   let identifiedCents = 0;
   if (parsed?.documentDetail.layout === "NACIONAL") {
-    const prefix = "NFSe.infNFSe.DPS.infDPS.valores.trib.tribFed.";
+    const prefix = federalPrefix;
     const fields = parsed.extras;
     const record = (label: string, amount: number | undefined) => {
       if (amount === undefined || amount <= 0) return;
@@ -73,6 +128,8 @@ export function getRetentionDetails(
     add("INSS", "vRetINSS");
     add("Contribuição previdenciária", "vRetCP");
     const flag = fields[prefix + "piscofins.tpRetPisCofins"];
+    const nonWithheld = nonWithheldContributions(fields, flag);
+    if (nonWithheld) info.nonWithheldContributions = nonWithheld;
     const labels = socialGroups.get(flag);
     const grouped = cents(fields[prefix + "vRetCSLL"]);
     if (labels && grouped) {
@@ -87,6 +144,10 @@ export function getRetentionDetails(
         } else {
           info.socialSource = "grouped";
           record(labels.join(" + "), grouped);
+          if (identifiedCents === totalCents && cents(parsed.valorTotalRetido) === totalCents) {
+            const estimate = estimateSocialGroup(parsed, grouped, description);
+            if (estimate) info.socialEstimate = estimate;
+          }
         }
       }
     } else {
@@ -95,7 +156,6 @@ export function getRetentionDetails(
       add("COFINS", "vRetCOFINS", flag === "1" ? "piscofins.vCofins" : undefined);
     }
   }
-  const totalCents = cents(total);
   return {
     ...info,
     items,

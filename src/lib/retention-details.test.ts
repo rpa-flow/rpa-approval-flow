@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getRetentionDetails } from "./retention-details.ts";
+import { parseNFSeXml } from "./nfse-parser.ts";
 
 const prefix = "NFSe.infNFSe.DPS.infDPS.valores.trib.tribFed.";
 function source(fields: Record<string, string>, layout = "NACIONAL") {
@@ -86,4 +87,98 @@ test("preserves the applied ISS percentage without changing the retained amount"
   assert.equal(details.issRate, "2,50");
   assert.deepEqual(details.items, [{ label: "ISS", amount: "10.00" }]);
   assert.equal(getRetentionDetails(parsed, "10").issRate, undefined);
+});
+
+const socialExample = {
+  ...source({ "piscofins.tpRetPisCofins": "3", "piscofins.vBCPisCofins": "1457.00",
+    vRetCSLL: "67.75", vRetIRRF: "21.86" }),
+  valorServico: "1457", valorTotalRetido: "89.61"
+};
+
+test("5206 shows PIS and COFINS as not withheld, with no invented XML amounts", () => {
+  const parsed = parseNFSeXml(`<NFSe><infNFSe><Id>NFS12345678901234567890123456789012345678901234</Id>
+    <nNFSe>5206</nNFSe><valores><vTotalRet>59.77</vTotalRet><vLiq>2331.12</vLiq></valores>
+    <DPS><infDPS><valores><vServPrest><vServ>2390.89</vServ></vServPrest><trib><tribFed>
+    <piscofins><CST>00</CST><tpRetPisCofins>8</tpRetPisCofins></piscofins>
+    <vRetIRRF>35.86</vRetIRRF><vRetCSLL>23.91</vRetCSLL>
+    </tribFed></trib></valores></infDPS></DPS></infNFSe></NFSe>`);
+  const details = getRetentionDetails(parsed, parsed.valorTotalRetido);
+  assert.equal(details.status, "complete");
+  assert.deepEqual(details.items, [{ label: "IRRF", amount: "35.86" }, { label: "CSLL", amount: "23.91" }]);
+  assert.deepEqual(details.nonWithheldContributions, [{ label: "PIS" }, { label: "COFINS" }]);
+  assert.equal(details.socialEstimate, undefined);
+});
+
+test("distinguishes missing amounts, zero and own debits without changing retentions", () => {
+  for (const flag of ["0", "2", "8"]) {
+    const details = getRetentionDetails(source({ "piscofins.tpRetPisCofins": flag,
+      "piscofins.vPis": "0.00", "piscofins.vCofins": "19,22" }), "0");
+    assert.deepEqual(details.nonWithheldContributions, [
+      { label: "PIS", xmlAmount: "0.00" }, { label: "COFINS", xmlAmount: "19.22" }
+    ]);
+    assert.deepEqual(details.items, []);
+  }
+});
+
+test("only marks non-withheld contributions supported by the XML flag and explicit retentions", () => {
+  for (const flag of ["", "1", "3", "4", "invalid"]) {
+    assert.equal(getRetentionDetails(source({ "piscofins.tpRetPisCofins": flag }), "0").nonWithheldContributions, undefined);
+  }
+  for (const flag of ["5", "6", "7", "9"]) {
+    const details = getRetentionDetails(source({ "piscofins.tpRetPisCofins": flag, vRetCSLL: "5" }), "5");
+    assert.deepEqual(details.nonWithheldContributions, [{ label: ["5", "9"].includes(flag) ? "COFINS" : "PIS" }]);
+  }
+  const explicit = getRetentionDetails(source({ "piscofins.tpRetPisCofins": "2", vRetPIS: "1.00" }), "1");
+  assert.deepEqual(explicit.nonWithheldContributions, [{ label: "COFINS" }]);
+  assert.deepEqual(explicit.items, [{ label: "PIS", amount: "1.00" }]);
+});
+
+test("estimates the grouped contributions on a national invoice without double counting", () => {
+  const parsed = parseNFSeXml(`<NFSe><infNFSe><Id>NFS12345678901234567890123456789012345678901234</Id>
+    <nNFSe>2594</nNFSe><valores><vTotalRet>89.61</vTotalRet><vLiq>1367.39</vLiq></valores>
+    <DPS><infDPS><serv><cServ><xDescServ>Honorários contábeis</xDescServ></cServ></serv>
+    <valores><vServPrest><vServ>1457.00</vServ></vServPrest><trib><tribFed>
+    <vRetCSLL>67.75</vRetCSLL><vRetIRRF>21.86</vRetIRRF>
+    <piscofins><tpRetPisCofins>3</tpRetPisCofins><vBCPisCofins>1457.00</vBCPisCofins>
+    <vPis>0.00</vPis><vCofins>0.00</vCofins></piscofins>
+    </tribFed></trib></valores></infDPS></DPS></infNFSe></NFSe>`);
+  assert.deepEqual(getRetentionDetails(parsed, "89.61"), {
+    status: "complete", socialSource: "grouped",
+    items: [{ label: "IRRF", amount: "21.86" }, { label: "PIS + COFINS + CSLL", amount: "67.75" }],
+    socialEstimate: { base: "1457.00", items: [
+      { label: "PIS", rate: "0,65", amount: "9.47" },
+      { label: "COFINS", rate: "3", amount: "43.71" },
+      { label: "CSLL", rate: "1", amount: "14.57" }
+    ] }
+  });
+});
+
+test("prefers a reconciled description and never replaces conflicting details with estimates", () => {
+  const text = "Retenção PIS: 9,48 | Retenção COFINS: 43,70 | Retenção CSLL: 14,57";
+  const result = getRetentionDetails({ ...socialExample, descricaoServico: text }, "89.61");
+  assert.equal(result.socialSource, "description");
+  assert.equal(result.items[1].amount, "9.48");
+  assert.equal(result.socialEstimate, undefined);
+  for (const descricaoServico of [text.replace("9,48", "9,47"), "Retenção PIS: 9,47", text + " | Retenção CSLL: 14,57"]) {
+    assert.equal(getRetentionDetails({ ...socialExample, descricaoServico }, "89.61").socialEstimate, undefined);
+  }
+});
+
+test("requires a matching base, group, XML total and displayed total before estimating", () => {
+  for (const total of [undefined, "89.60", "89.62"]) {
+    assert.equal(getRetentionDetails(socialExample, total).socialEstimate, undefined);
+    assert.equal(getRetentionDetails({ ...socialExample, valorTotalRetido: total }, "89.61").socialEstimate, undefined);
+  }
+  for (const valorServico of [undefined, "0", "1457.001", "1456.99"]) {
+    assert.equal(getRetentionDetails({ ...socialExample, valorServico }, "89.61").socialEstimate, undefined);
+  }
+  for (const [key, value] of [["vRetPIS", "9.47"], ["vRetCOFINS", "43.71"], ["piscofins.tpRetPisCofins", "4"]]) {
+    const extras = { ...socialExample.extras, [prefix + key]: value };
+    assert.equal(getRetentionDetails({ ...socialExample, extras }, "89.61").socialEstimate, undefined);
+  }
+  const extras = { ...socialExample.extras, [prefix + "vRetCSLL"]: "67.74" };
+  const result = getRetentionDetails({ ...socialExample, extras, valorTotalRetido: "89.60" }, "89.60");
+  assert.equal(result.status, "complete");
+  assert.equal(result.socialEstimate, undefined);
+  assert.equal(result.items[1].amount, "67.74");
 });
