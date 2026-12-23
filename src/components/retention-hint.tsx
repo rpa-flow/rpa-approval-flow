@@ -1,3 +1,4 @@
+import React from "react";
 import type { RetentionDetails } from "@/lib/retention-details";
 
 const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -39,7 +40,7 @@ export function RetentionBreakdown({ details }: { details?: RetentionDetails }) 
           </div>
         ) : details.socialSource === "grouped" && <p className="mt-2 text-xs text-muted">O XML agrupa essas contribuições. Não foi possível confirmar os valores individuais.</p>}
         {details.status === "partial" && <p className="mt-2 text-muted">Os valores identificados não fecham com o total retido. A composição completa não pôde ser confirmada.</p>}
-      </> : !details?.nonWithheldContributions?.length && <p>O detalhamento das retenções não está disponível para esta nota.</p>}
+      </> : <p>O detalhamento das retenções não está disponível para esta nota.</p>}
       {details?.nonWithheldContributions?.map(({ label, xmlAmount }) => (
         <div key={label} className="mt-3 border-t border-border pt-2 first:mt-0 first:border-0 first:pt-0">
           <p className="font-semibold">{label} (não retido)</p>
